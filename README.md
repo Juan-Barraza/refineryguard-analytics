@@ -8,6 +8,8 @@ results that were already computed.
 It never reads a database and never changes anything. The Core application authenticates users,
 loads the data, calls this service, and stores the results.
 
+Versión en español: ver [Resumen en español](#resumen-en-español) al final de este documento.
+
 > **Status:** hackathon prototype. The code for the analytics and assistant parts is complete and
 > covered by tests on invented data; what is still pending (integration with the Core, checks on real
 > data, CI) is listed in [`backlog.md`](backlog.md).
@@ -356,3 +358,117 @@ Pending work, grouped by priority and mapped to the playbook acceptance IDs, is 
   simplification.
 - Expected values are fractional; physical quantities are integers. Reports keep them separate.
 - Alternative suppliers are never assumed; they need verified approval from the Core.
+
+## Resumen en español
+
+### Qué es
+
+Servicio privado de analítica para repuestos de bodega. Recibe una foto versionada (*snapshot*) de
+materiales, órdenes de compra y planes de mantenimiento, y devuelve recomendaciones numéricas
+explicables: qué pedir, cuánto, cuándo y qué tan riesgoso es no pedir. También ofrece un asistente
+que explica resultados que ya fueron calculados.
+
+No lee ninguna base de datos ni modifica nada. El Core autentica a los usuarios, carga los datos,
+llama a este servicio y guarda los resultados.
+
+> **Estado:** prototipo de hackathon. El código de analítica y asistente está completo y probado con
+> datos inventados. Lo pendiente (integración con el Core, comprobaciones con datos reales, CI) está en
+> [`backlog.md`](backlog.md). Los costos, las metas de servicio y los días de aprobación y recepción
+> son **supuestos** configurables, no valores medidos. Toda propuesta que cambie la política de
+> referencia de un material A o B queda marcada con `requires_technical` para revisión técnica.
+
+### Cómo funciona
+
+1. **Política de referencia** (`app/reference.py`). Para las clases A, B y C se calcula la rata anual
+   de consumo (RCA) con el consumo de 36 meses y la cantidad instalada. Luego
+   `PP = max(1, ceil(RCA × plazo / 360))` (punto de pedido) y `SM = max(PP, ceil(RCA × años))`
+   (stock máximo). La posición es stock más órdenes abiertas, y solo se sugiere pedir
+   `max(0, SM − posición)` cuando la posición es menor o igual que PP. Las clases D y E no tienen PP
+   ni SM. Los materiales nuevos sin historia usan `RCA = instalado × 0,10`. Una demanda observada en
+   cero nunca reduce la protección.
+2. **Pronóstico** (`app/forecasting/`). Promedio de 12 meses, suavizado exponencial simple, Croston,
+   SBA y TSB para demanda intermitente. El método se elige **solo con datos de desarrollo**, nunca con
+   el período de prueba, y siempre se reporta el promedio de referencia.
+3. **Simulación** (`app/simulation/`). Modelo mensual de stock con órdenes abiertas por mes de
+   llegada y sin pedidos pendientes de clientes (*backorders*); el faltante se registra cuando no se
+   cubre la demanda. Monte Carlo con semilla (300 iteraciones y semilla 42 por defecto), con meses de
+   demanda remuestreados y números aleatorios comunes para los plazos, de modo que las políticas se
+   comparan bajo los mismos escenarios.
+4. **Riesgo de proveedor** (`app/supply_risk/`). El perfil de plazos usa solo órdenes ya recibidas
+   (nada posterior al corte): proveedor y material si hay al menos 10 recepciones, luego familia y
+   luego global, con P50 y P90. La probabilidad de faltante usa llegadas con fecha: con stock 0, una
+   orden de 3 que llega en el mes 3 y demanda en el mes 1, hay alerta aunque la posición sea 3.
+5. **Planes D y E.** Se reparten stock y recepciones por fecha sin usar lo mismo dos veces. Si falta
+   cantidad, se indica cuánto pedir y la fecha límite (fecha de necesidad menos plazo y días de
+   aprobación y recepción). Cancelar un plan libera la reserva y recomienda revisar la orden
+   vinculada, sin cancelarla automáticamente.
+6. **Búsqueda de políticas** (`app/optimization/`). Prueba horizontes de 1 o 2 años, percentiles de
+   plazo (P50 a P95) y 0 a 3 unidades extra de protección. Conserva la referencia, nunca baja por sí
+   sola la protección de A y B, descarta lo que no cumple la meta de servicio y, si nada es factible,
+   devuelve el intercambio entre costo y servicio.
+7. **Asistente** (`app/assistant/`). Responde en español usando solo evidencia estructurada, cita
+   identificadores de evidencia válidos, rechaza cifras inventadas e instrucciones para actuar, y trata
+   el texto del usuario como no confiable.
+
+### Endpoints
+
+| Método y ruta | Para qué sirve |
+|---|---|
+| `GET /healthz`, `GET /readyz` | Estado del servicio |
+| `POST /internal/v1/analyze` | Ejecuta el análisis de un snapshot |
+| `POST /internal/v1/assistant` | Explica resultados ya calculados |
+
+Los dos `POST` exigen `Authorization: Bearer <ANALYTICS_TOKEN>`. Un token ausente o incorrecto da
+`401`, un cuerpo que no cumple el esquema da `422`, y si el proveedor del modelo de lenguaje falla
+da `503`, para que quien llama muestre su explicación determinista. Los cuerpos de petición y
+respuesta completos están en la sección [Reference](#reference) más arriba; los nombres de los
+campos y los códigos de razón se mantienen en inglés.
+
+Cómo leer un resultado de `analyze`:
+
+- `action` es `EXPEDITE` (apurar una orden), `BUY` (comprar), `REVIEW_POLICY`, `REVIEW_PLAN` o `NONE`.
+  `priority` es `HIGH`, `MEDIUM` o `LOW`, y `due_on` es la fecha límite de la acción.
+- `reference` es la política original y `proposal` la que sugiere el análisis.
+- `risk.p` es la proporción de trayectorias simuladas con al menos un faltante, y `first_window` el
+  primer mes en que ocurre.
+- Los materiales D y E no tienen pronóstico, riesgo ni política; sus `plan_actions` indican qué pedir
+  para cada plan y para cuándo.
+- Los mismos datos y la misma semilla siempre dan el mismo resultado.
+
+### Cómo ejecutarlo
+
+```bash
+python -m venv .venv
+# activa el entorno e instala las dependencias fijadas
+pip install -r requirements.lock
+python -m pytest -q
+ANALYTICS_TOKEN=cambiar uvicorn app.main:app --host 0.0.0.0 --port 8001
+```
+
+En PowerShell define la variable con `$env:ANALYTICS_TOKEN = "cambiar"`. Fuera del desarrollo local
+usa un token aleatorio real y nunca lo subas al repositorio.
+
+### Modelo de lenguaje (opcional)
+
+Viene desactivado: el servicio responde con una explicación determinista y sin conexión. Para activar
+Gemma por la API de Gemini, define estas variables de entorno (solo los nombres; nunca subas valores):
+`LLM_ENABLED`, `LLM_API_KEY`, `LLM_MODEL`, `LLM_BASE_URL` y `LLM_SYSTEM_MODE` (`inline` por defecto,
+o `instruction`).
+
+Salvaguardas: solo la evidencia marcada `demo` o `invented` puede llegar al modelo real; lo
+`unknown` o `challenge` se responde sin llamada de red. La evidencia se anonimiza con alias antes de
+enviarla, un límite de uso (HTTP 429) cae a la respuesta sin conexión y otros fallos del proveedor
+devuelven 503. Con el nivel gratuito el proveedor puede usar los mensajes para mejorar sus productos,
+así que no envíes datos reales ni personales.
+
+### Límites conocidos
+
+- No se dispuso del fixture real del Core, así que las pruebas de contrato usan datos locales.
+- Las pruebas usan solo datos inventados; los datos privados del reto nunca forman parte de este
+  repositorio y cualquier comprobación con ellos es local y opcional.
+- La imagen de Docker y un flujo de CI aún no se han construido ni ejecutado.
+- Los plazos pasan a meses con `ceil(días / 30)` y un mínimo de 1, una simplificación deliberada.
+- Los valores esperados son fraccionarios y las cantidades físicas son enteras; los reportes las
+  mantienen separadas.
+- Nunca se asumen proveedores alternos; requieren una aprobación verificada por el Core.
+- El detalle de lo pendiente está en [`backlog.md`](backlog.md).
