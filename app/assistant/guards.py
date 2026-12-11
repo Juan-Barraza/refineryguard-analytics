@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
-from app.schemas.assistant import Evidence
+from app.schemas.assistant import Evidence, Source
 
 MAX_CONTEXT_BYTES = 8_000
 MAX_ANSWER_CHARS = 1_200
@@ -88,3 +88,7 @@ def model_context(context: dict[str, Evidence]) -> dict[str, Evidence]:
         for index, item in enumerate(context.values())
         for alias in (f"e{index + 1}",)
     }
+
+
+def allow_demo(source: Source, context: dict[str, Evidence]) -> bool:
+    return source in ("demo", "invented") and all(item.source != "challenge" for item in context.values())

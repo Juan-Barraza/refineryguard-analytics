@@ -1,8 +1,11 @@
 """Generate explanations without giving the assistant execution capabilities."""
 
+import os
+from decimal import Decimal
 from typing import Protocol
 
-from app.assistant.guards import Answer, validate_answer, validate_context
+from app.assistant.gemini import GeminiError, HttpLLM, RateLimited
+from app.assistant.guards import Answer, allow_demo, validate_answer, validate_context
 from app.schemas.assistant import Evidence, Source
 
 
@@ -11,7 +14,7 @@ class ServiceUnavailable(RuntimeError):
 
 
 class LLMClient(Protocol):
-    def reply(self, question: str, context: dict[str, Evidence]) -> object: ...
+    def reply(self, question: str, context: dict[str, Evidence], *, source: Source) -> Answer: ...
 
 
 class StubLLM:
@@ -27,25 +30,46 @@ class StubLLM:
         "CANCELLED_PLAN_LINKED_ORDER": "La orden vinculada al plan cancelado requiere revisión.",
     }
 
-    def reply(self, question: str, context: dict[str, Evidence]) -> object:
+    def reply(self, question: str, context: dict[str, Evidence], *, source: Source) -> Answer:
         first = next(iter(context.values()))
         parts = [self._REASONS[code] for code in dict.fromkeys(first.reason_codes) if code in self._REASONS]
         for field, label in (("stock", "Stock"), ("pp", "Punto de pedido"), ("sm", "Stock máximo"),
                              ("qty", "Cantidad calculada"), ("p_shortage", "Probabilidad de faltante")):
             value = getattr(first, field)
             if value is not None:
-                rendered = f"{value:.12f}".rstrip("0").rstrip(".") if isinstance(value, float) else str(value)
-                if isinstance(value, float) and float(rendered) != value:
-                    continue
+                rendered = format(Decimal(str(value)), "f")
                 parts.append(f"{label}: {rendered}.")
         if not parts:
             parts.append("La evidencia no incluye datos suficientes para una conclusión.")
         parts.append("Se recomienda una revisión humana.")
-        return {"answer": " ".join(parts), "evidence_ids": [first.evidence_id], "warnings": []}
+        return validate_answer(
+            {"answer": " ".join(parts), "evidence_ids": [first.evidence_id], "warnings": []}, context,
+        )
+
+
+def client_from_env() -> LLMClient:
+    if os.environ.get("LLM_ENABLED", "").casefold() not in {"1", "true", "yes", "on"}:
+        return StubLLM()
+    key = os.environ.get("LLM_API_KEY")
+    if not key:
+        return StubLLM()
+    return HttpLLM(
+        api_key=key, model=os.environ.get("LLM_MODEL", ""),
+        base_url=os.environ.get("LLM_BASE_URL", ""),
+        system_mode=os.environ.get("LLM_SYSTEM_MODE", "inline"),
+    )
 
 
 def explain(
     question: str, context: list[Evidence], *, source: Source = "unknown",
 ) -> Answer:
     evidence = validate_context(context)
-    return validate_answer(StubLLM().reply(question, evidence), evidence)
+    if not allow_demo(source, evidence):
+        return StubLLM().reply(question, evidence, source=source)
+    try:
+        return client_from_env().reply(question, evidence, source=source)
+    except RateLimited:
+        fallback = StubLLM().reply(question, evidence, source=source)
+        return Answer(fallback.answer, fallback.evidence_ids, ["LLM_RATE_LIMIT"])
+    except GeminiError:
+        raise ServiceUnavailable from None
