@@ -15,6 +15,10 @@ def ceil_decimal(value: Decimal) -> int:
     return int(value.to_integral_value(rounding=ROUND_CEILING))
 
 
+def reorder_quantity(pp: int, sm: int, position: int) -> int:
+    return max(0, sm - position) if position <= pp else 0
+
+
 def reference(
     cl: str,
     new: bool,
@@ -43,5 +47,5 @@ def reference(
     pp = max(1, ceil_decimal(rca * Decimal(str(lead)) / 360))
     sm = max(pp, ceil_decimal(rca * years))
     position = stock + open_qty
-    quantity = max(0, sm - position) if position <= pp else 0
+    quantity = reorder_quantity(pp, sm, position)
     return RefResult(rca, pp, sm, quantity)

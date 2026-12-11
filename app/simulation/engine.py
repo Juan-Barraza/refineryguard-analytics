@@ -41,6 +41,7 @@ class Snapshot:
 class Scenario:
     demand: tuple[int, ...]
     leads: tuple[int, ...]
+    pending: tuple[Pending, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -163,7 +164,10 @@ def run_monte_carlo(
             raise ValueError("scenario must cover the entire horizon")
         if any(need < 0 for need in scenario.demand) or any(lead < 1 for lead in scenario.leads):
             raise ValueError("scenario leads must be positive and demand nonnegative")
-        trial = _simulate(scenario.demand, snapshot.stock, snapshot.pending, policy, scenario.leads.__getitem__)
+        pending = snapshot.pending if scenario.pending is None else scenario.pending
+        if scenario.pending is not None:
+            _validate_inventory(snapshot.stock, pending, policy)
+        trial = _simulate(scenario.demand, snapshot.stock, pending, policy, scenario.leads.__getitem__)
         trials.append(trial)
         values.append(float(Decimal(str(trial.avg_stock)) * snapshot.unit_cost))
         costs.append(float(annual_cost(
