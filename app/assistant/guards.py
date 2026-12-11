@@ -12,8 +12,15 @@ from app.schemas.assistant import Evidence, Source
 MAX_CONTEXT_BYTES = 8_000
 MAX_ANSWER_CHARS = 1_200
 NUMBER = re.compile(r"[+-]?\d+(?:[.,]\d+)*")
+ACTION_OBJECT = r"(?:compras?|[oó]rden(?:es)?|pedidos?|cambios?)"
+ACTION_RESULT = r"(?:autorizad|aprobad|confirmad|ejecutad|cread|emitid|enviad|cancelad)[oa]s?"
+ACTION_COMMAND = r"(?:compra|autoriza|aprueba|confirma|ejecuta|crea|emite|envía|cancela)"
 ACTION_CLAIM = re.compile(
-    r"\b(?:compra|orden|pedido|cambio)\s+(?:autorizad[oa]|confirmad[oa]|ejecutad[oa]|cread[oa])\b",
+    rf"\b{ACTION_OBJECT}\s+(?:(?:ya|ha|han|sido|fue|fueron|está|están|quedó|quedaron)\s+){{0,4}}"
+    rf"{ACTION_RESULT}\b"
+    rf"|\b(?:he|hemos|se ha|se han|ya)\s+{ACTION_RESULT}\s+(?:(?:el|la|un|una|los|las)\s+)?"
+    rf"{ACTION_OBJECT}\b"
+    rf"|(?:^|[.!?;:\n])\s*(?:[¡¿\"«]\s*)?(?:por favor[, ]+)?{ACTION_COMMAND}\b",
     re.IGNORECASE,
 )
 VALUE_FIELDS = ("stock", "pp", "sm", "qty", "p_shortage")
@@ -64,7 +71,8 @@ def validate_answer(payload: object, context: dict[str, Evidence]) -> Answer:
         if (value := getattr(context[evidence_id], field)) is not None
     }
     normalized = unicodedata.normalize("NFKC", answer)
-    if ACTION_CLAIM.search(normalized) or "@" in normalized or "://" in normalized:
+    plain_text = normalized.translate(str.maketrans("", "", "*_`"))
+    if ACTION_CLAIM.search(plain_text) or "@" in normalized or "://" in normalized:
         raise GuardError("Explanation contains disallowed content.")
     try:
         for match in NUMBER.finditer(normalized):

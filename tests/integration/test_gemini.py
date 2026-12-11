@@ -120,3 +120,18 @@ def test_missing_key_uses_stub_even_when_enabled(monkeypatch):
     monkeypatch.delenv("LLM_API_KEY", raising=False)
     assert isinstance(service.client_from_env(), service.StubLLM)
     assert service.explain("Explica", evidence(), source="demo").evidence_ids
+
+
+@pytest.mark.parametrize("claim", [
+    "La compra fue autorizada.",
+    "He creado el pedido.",
+    "Compra 2 unidades ahora.",
+    "Resumen: **Confirma la compra**.",
+])
+def test_rejects_provider_action_claims_and_purchase_commands(monkeypatch, claim):
+    monkeypatch.setattr(
+        service, "client_from_env",
+        lambda: provider(lambda request: accepted(claim)),
+    )
+    with pytest.raises(service.ServiceUnavailable):
+        service.explain("Explica", evidence(), source="demo")
