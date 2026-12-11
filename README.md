@@ -1,86 +1,88 @@
-# Demand Analysis API: analytics and assistant
+# Demand Analysis API: analítica y asistente
 
-Private analytics service for spare-parts inventory. It receives a versioned snapshot of materials,
-purchase orders and maintenance plans, and returns explainable numeric recommendations: what to
-order, how much, when, and how risky it is not to. It also exposes a small assistant that explains
-results that were already computed.
+Servicio privado de analítica para repuestos de bodega. Recibe una foto versionada (*snapshot*) de
+materiales, órdenes de compra y planes de mantenimiento, y devuelve recomendaciones numéricas
+explicables: qué pedir, cuánto, cuándo y qué tan riesgoso es no pedir. También ofrece un asistente
+que explica resultados que ya fueron calculados.
 
-It never reads a database and never changes anything. The Core application authenticates users,
-loads the data, calls this service, and stores the results.
+No lee ninguna base de datos ni modifica nada. El Core autentica a los usuarios, carga los datos,
+llama a este servicio y guarda los resultados.
 
-Versión en español: ver [Resumen en español](#resumen-en-español) al final de este documento.
+> **Estado:** prototipo de hackathon. El código de analítica y asistente está completo y probado con
+> datos inventados. Lo pendiente (integración con el Core, comprobaciones con datos reales, CI) está en
+> [`backlog.md`](backlog.md). Los costos, las metas de servicio y los días de aprobación y recepción
+> son **supuestos** configurables, no valores medidos. Toda propuesta que cambie la política de
+> referencia de un material A o B queda marcada con `requires_technical` para revisión técnica.
 
-> **Status:** hackathon prototype. The code for the analytics and assistant parts is complete and
-> covered by tests on invented data; what is still pending (integration with the Core, checks on real
-> data, CI) is listed in [`backlog.md`](backlog.md).
->
-> Also:  Costs, service targets and internal approval/receipt days are
-> **assumptions** (configurable), not measured values. Results are estimates under those assumptions
-> and any proposal that changes the reference policy of a class A or B material is flagged
-> `requires_technical`.
-
-## How it works
+## Cómo funciona
 
 ```
-Core ──POST /internal/v1/analyze──► reference policy ─► forecast ─► Monte Carlo simulation
-                                       (PP, SM, qty)     (selected     (stock, dated orders,
-                                                         on dev data)   shortage probability)
-                                                              │
-                                        policy search ◄───────┘      supply risk + D/E plans
-                                        (keeps the reference;                  │
-                                         respects service targets)             ▼
-                                                              action, priority, reason codes
+Core ──POST /internal/v1/analyze──► política de referencia ─► pronóstico ─► simulación Monte Carlo
+                                      (PP, SM, cantidad)      (elegido con     (stock, órdenes con fecha,
+                                                               datos de          probabilidad de faltante)
+                                                               desarrollo)              │
+                                      búsqueda de políticas ◄───────────────────────────┘
+                                      (conserva la referencia;        riesgo de proveedor + planes D/E
+                                       respeta metas de servicio)                       │
+                                                                                         ▼
+                                                                    acción, prioridad, códigos de razón
 
-Core ──POST /internal/v1/assistant──► guards ─► explanation (offline stub, or Gemini when enabled)
+Core ──POST /internal/v1/assistant──► guardas ─► explicación (cliente sin conexión, o Gemini si se activa)
 ```
 
-1. **Reference policy** (`app/reference.py`). For classes A, B and C: annual consumption rate (RCA)
-   from 36-month consumption and installed quantity, `PP = max(1, ceil(RCA * lead / 360))`,
-   `SM = max(PP, ceil(RCA * years))`, position = stock + open orders, and the suggested quantity is
-   `max(0, SM - position)` only when position <= PP. Classes D and E have no PP/SM and return no policy.
-   New items without history use `RCA = installed * 0.10`. Zero observed demand never lowers protection.
-2. **Forecasting** (`app/forecasting/`). Baseline (last 12 months), simple exponential smoothing,
-   Croston, SBA and TSB for intermittent demand, plus ADI/CV² classification. The method is selected
-   **only on development windows**, never on the test period, and the baseline is always reported.
-   States: `OK`, `ZERO_OBSERVED`, `NEW_CODE`, `INSUFFICIENT`.
-3. **Simulation** (`app/simulation/`). Monthly stock model with open orders by arrival month, no
-   backorders, and shortage recorded when demand is not met. Seeded Monte Carlo (default 300
-   iterations, seed 42) with bootstrapped demand months and common random numbers for lead times, so
-   policies are compared under the same scenarios.
-4. **Supply risk** (`app/supply_risk/`). Lead-time profile from received orders only (nothing after
-   the cutoff): supplier + material when there are at least 10 receipts, then family, then global,
-   with P50/P90. Shortage probability uses dated receipts, so stock 0 with an order of 3 arriving in
-   month 3 and demand in month 1 is flagged even though the position is 3. Plans for classes D and E
-   reserve stock and receipts by date without double use; cancelling a plan frees its reservation and
-   recommends reviewing the linked order instead of cancelling it.
-5. **Policy search** (`app/optimization/`). Candidates vary horizon (1 or 2 years), lead-time
-   percentile (P50 to P95) and extra protection (0 to 3 units). It keeps the reference, never lowers
-   A/B protection automatically, rejects candidates that miss the service constraint and, if none is
-   feasible, returns the trade-off.
-6. **Assistant** (`app/assistant/`). Answers in Spanish from structured evidence only, cites valid
-   `evidence_id` values, rejects invented numbers and instructions to act, and treats user text as
-   untrusted.
+1. **Política de referencia** (`app/reference.py`). Para las clases A, B y C se calcula la rata anual
+   de consumo (RCA) con el consumo de 36 meses y la cantidad instalada. Luego
+   `PP = max(1, ceil(RCA × plazo / 360))` (punto de pedido) y `SM = max(PP, ceil(RCA × años))`
+   (stock máximo). La posición es stock más órdenes abiertas, y solo se sugiere pedir
+   `max(0, SM − posición)` cuando la posición es menor o igual que PP. Las clases D y E no tienen PP
+   ni SM y no devuelven política. Los materiales nuevos sin historia usan `RCA = instalado × 0,10`.
+   Una demanda observada en cero nunca reduce la protección.
+2. **Pronóstico** (`app/forecasting/`). Promedio de los últimos 12 meses, suavizado exponencial
+   simple, Croston, SBA y TSB para demanda intermitente, más la clasificación ADI/CV². El método se
+   elige **solo con ventanas de desarrollo**, nunca con el período de prueba, y siempre se reporta el
+   promedio de referencia. Estados: `OK`, `ZERO_OBSERVED`, `NEW_CODE`, `INSUFFICIENT`.
+3. **Simulación** (`app/simulation/`). Modelo mensual de stock con órdenes abiertas por mes de
+   llegada y sin pedidos pendientes de clientes (*backorders*); el faltante se registra cuando no se
+   cubre la demanda. Monte Carlo con semilla (300 iteraciones y semilla 42 por defecto), con meses de
+   demanda remuestreados y números aleatorios comunes para los plazos, de modo que las políticas se
+   comparan bajo los mismos escenarios.
+4. **Riesgo de proveedor** (`app/supply_risk/`). El perfil de plazos usa solo órdenes ya recibidas
+   (nada posterior al corte): proveedor y material si hay al menos 10 recepciones, luego familia y
+   luego global, con P50 y P90. La probabilidad de faltante usa llegadas con fecha: con stock 0, una
+   orden de 3 que llega en el mes 3 y demanda en el mes 1, hay alerta aunque la posición sea 3.
+5. **Planes D y E.** Se reparten stock y recepciones por fecha sin usar lo mismo dos veces. Si falta
+   cantidad, se indica cuánto pedir y la fecha límite. Cancelar un plan libera la reserva y recomienda
+   revisar la orden vinculada, sin cancelarla automáticamente.
+6. **Búsqueda de políticas** (`app/optimization/`). Prueba horizontes de 1 o 2 años, percentiles de
+   plazo (P50 a P95) y 0 a 3 unidades extra de protección. Conserva la referencia, nunca baja por sí
+   sola la protección de A y B, descarta lo que no cumple la meta de servicio y, si nada es factible,
+   devuelve el intercambio entre costo y servicio.
+7. **Asistente** (`app/assistant/`). Responde en español usando solo evidencia estructurada, cita
+   identificadores de evidencia válidos, rechaza cifras inventadas e instrucciones para actuar, y trata
+   el texto del usuario como no confiable.
 
 ## Endpoints
 
-| Method and path | Purpose |
+| Método y ruta | Para qué sirve |
 |---|---|
-| `GET /healthz`, `GET /readyz` | Liveness and readiness |
-| `POST /internal/v1/analyze` | Run the analysis for one snapshot |
-| `POST /internal/v1/assistant` | Explain computed results |
+| `GET /healthz`, `GET /readyz` | Estado del servicio |
+| `POST /internal/v1/analyze` | Ejecuta el análisis de un snapshot |
+| `POST /internal/v1/assistant` | Explica resultados ya calculados |
 
-Both `POST` endpoints require `Authorization: Bearer <ANALYTICS_TOKEN>`. Invalid schemas return 422,
-a missing or wrong token returns 401, and an unavailable language-model provider returns 503 so the
-caller can show its deterministic explanation instead.
+Los dos `POST` exigen `Authorization: Bearer <ANALYTICS_TOKEN>`. Un token ausente o incorrecto da
+`401`, un cuerpo que no cumple el esquema da `422`, y si el proveedor del modelo de lenguaje falla da
+`503`, para que quien llama muestre su explicación determinista. Los modelos exactos están en
+`app/schemas/`. Los nombres de los campos y los códigos de razón se mantienen en inglés.
 
-### Reference
+### Referencia
 
-All bodies below are real input and output from running the service on **invented** data (the
-`simulation` block is shortened with `...`). Money values are strings so no precision is lost.
+Todos los cuerpos de abajo son entradas y salidas reales de ejecutar el servicio con datos
+**inventados** (el bloque `simulation` está abreviado con `...`). Los valores monetarios van como
+texto para no perder precisión.
 
-#### `GET /healthz` and `GET /readyz`
+#### `GET /healthz` y `GET /readyz`
 
-No authentication. Both return `200`:
+Sin autenticación. Ambos devuelven `200`:
 
 ```json
 { "status": "ok" }
@@ -91,7 +93,7 @@ No authentication. Both return `200`:
 
 #### `POST /internal/v1/analyze`
 
-Request:
+Petición:
 
 ```json
 {
@@ -127,24 +129,24 @@ Request:
 }
 ```
 
-| Field | Notes |
+| Campo | Notas |
 |---|---|
-| `schema_version` | Required, must be `"1.0"` |
-| `run_id`, `snapshot_hash` | Required identifiers, echoed back in the response |
-| `as_of` | Snapshot date; history after it is rejected |
-| `seed`, `iterations`, `horizon_months` | Default 42, 300 and 12 (max 1000 iterations, 24 months) |
-| `costs` | Optional overrides of the cost assumptions and per-class `service_targets` |
-| `materials[].material_class` | `A`, `B`, `C` (stocked, have PP/SM) or `D`, `E` (plan-driven) |
-| `materials[].new` | `true` for items without history |
-| `materials[].history[].demand` | Requested demand, used for forecasting; `consumption` is optional |
-| `orders[].received_on` | Omit for open orders; received orders feed the lead-time profile |
-| `plans[]` | Maintenance plans for D and E; `cancelled` and `linked_order_id` are optional |
-| `approval_days`, `receipt_days` | Assumed internal SLAs (defaults 15 and 5) |
+| `schema_version` | Obligatorio; debe ser `"1.0"` |
+| `run_id`, `snapshot_hash` | Identificadores obligatorios; se devuelven en la respuesta |
+| `as_of` | Fecha del snapshot; se rechaza historia posterior a ella |
+| `seed`, `iterations`, `horizon_months` | Por defecto 42, 300 y 12 (máximo 1000 iteraciones y 24 meses) |
+| `costs` | Opcional: sustituye los supuestos de costo y define `service_targets` por clase |
+| `materials[].material_class` | `A`, `B`, `C` (con stock y PP/SM) o `D`, `E` (se manejan por plan) |
+| `materials[].new` | `true` para ítems sin historia |
+| `materials[].history[].demand` | Demanda solicitada, usada para pronosticar; `consumption` es opcional |
+| `orders[].received_on` | Se omite en órdenes abiertas; las recibidas alimentan el perfil de plazos |
+| `plans[]` | Planes de mantenimiento de D y E; `cancelled` y `linked_order_id` son opcionales |
+| `approval_days`, `receipt_days` | Días internos supuestos de aprobación y recepción (por defecto 15 y 5) |
 
-Unknown fields, duplicate codes, orders or plans that point to an unknown material, and incoherent
-dates are rejected with `422`.
+Se rechazan con `422` los campos desconocidos, los códigos duplicados, las órdenes o planes que
+apuntan a un material inexistente y las fechas incoherentes.
 
-Response `200`:
+Respuesta `200`:
 
 ```json
 {
@@ -181,17 +183,17 @@ Response `200`:
           "metrics": {
             "service": { "p10": 0.33, "p50": 0.33, "p90": 0.33 },
             "shortage_months": { "p10": 2.0, "p50": 2.0, "p90": 2.0 },
-            "...": "avg_stock, inventory_value, orders and cost use the same p10/p50/p90 shape",
+            "...": "avg_stock, inventory_value, orders y cost tienen la misma forma p10/p50/p90",
             "min_stock": 0,
             "iterations": 20
           },
           "settings": null
         },
-        "p90": "... same shape as reference",
-        "optimized": "... same shape as reference",
-        "frontier": ["... evaluated candidates that stay eligible"],
+        "p90": "... misma forma que reference",
+        "optimized": "... misma forma que reference",
+        "frontier": ["... candidatas evaluadas que siguen siendo elegibles"],
         "feasible": false,
-        "tradeoff": "... best-service candidate when none meets the target",
+        "tradeoff": "... candidata de mejor servicio cuando ninguna cumple la meta",
         "service_target": 0.95,
         "requires_technical": false,
         "warnings": ["NO_FEASIBLE_POLICY"]
@@ -218,38 +220,41 @@ Response `200`:
 }
 ```
 
-How to read it:
+Cómo leerla:
 
-- `action` is one of `EXPEDITE`, `BUY`, `REVIEW_POLICY`, `REVIEW_PLAN`, `NONE`; `priority` is `HIGH`,
-  `MEDIUM` or `LOW`; `due_on` is the date the action should happen by.
-- `reference` is the original policy and `proposal` is the one the analysis suggests. With
-  `requires_technical: true` a person must review it before anyone applies a changed A/B policy.
-- `risk.p` is the share of simulated trajectories with at least one shortage and `first_window` the
-  first month where it happens. In the example, the position is 3 (stock 0 plus an order of 3), but
-  the late order arrives after the first demand, so the risk is 1.0.
-- `forecast.state` is `OK`, `ZERO_OBSERVED`, `NEW_CODE` or `INSUFFICIENT`; `mae` is `null` when no
-  evaluation applies.
-- D and E materials have no forecast, risk or policy. Their `plan_actions` use `ORDER`, `ESCALATE` or
-  `REVIEW_LINKED_ORDER`. Here the plan needs 5 units and 2 are in stock, so 3 must be ordered by
-  2027-06-12, which is the need date minus lead time and the assumed approval and receipt days (80 days).
-- `reason_codes` come from a fixed list; the same codes are accepted as assistant evidence.
+- `action` es `EXPEDITE` (apurar una orden), `BUY` (comprar), `REVIEW_POLICY`, `REVIEW_PLAN` o `NONE`.
+  `priority` es `HIGH`, `MEDIUM` o `LOW`, y `due_on` es la fecha límite de la acción.
+- `reference` es la política original y `proposal` la que sugiere el análisis. Con
+  `requires_technical: true` una persona debe revisarla antes de aplicar un cambio en A o B.
+- `risk.p` es la proporción de trayectorias simuladas con al menos un faltante, y `first_window` el
+  primer mes en que ocurre. En el ejemplo la posición es 3 (stock 0 más una orden de 3), pero la orden
+  atrasada llega después de la primera demanda, así que el riesgo es 1,0.
+- `forecast.state` es `OK`, `ZERO_OBSERVED`, `NEW_CODE` o `INSUFFICIENT`; `mae` es `null` cuando no
+  hay evaluación aplicable.
+- Los materiales D y E no tienen pronóstico, riesgo ni política. Sus `plan_actions` usan `ORDER`,
+  `ESCALATE` o `REVIEW_LINKED_ORDER`. Aquí el plan necesita 5 unidades y hay 2 en stock, así que hay
+  que pedir 3 a más tardar el 2027-06-12: la fecha de necesidad menos el plazo y los días supuestos de
+  aprobación y recepción (80 días).
+- Los `reason_codes` salen de una lista fija; los mismos códigos se aceptan como evidencia del
+  asistente.
+- Los mismos datos y la misma semilla siempre dan el mismo resultado.
 
-Errors:
+Errores:
 
 ```json
 { "detail": "Invalid bearer token." }
 ```
-returned with `401` when the token is missing or wrong.
+Se devuelve con `401` cuando el token falta o es incorrecto.
 
 ```json
 { "detail": [ { "type": "literal_error", "loc": ["body", "schema_version"],
                 "msg": "Input should be '1.0'", "input": "2.0", "ctx": { "expected": "'1.0'" } } ] }
 ```
-returned with `422` when the body does not match the schema (this example sent `"schema_version": "2.0"`).
+Se devuelve con `422` cuando el cuerpo no cumple el esquema (este ejemplo envió `"schema_version": "2.0"`).
 
 #### `POST /internal/v1/assistant`
 
-Request:
+Petición:
 
 ```json
 {
@@ -270,13 +275,13 @@ Request:
 }
 ```
 
-| Field | Notes |
+| Campo | Notas |
 |---|---|
-| `question` | 1 to 1000 characters; treated as untrusted text |
-| `context` | 1 to 16 evidence items; `evidence_id` allows letters, digits and `_ . : -` |
-| `source` | `unknown` (default), `demo`, `invented` or `challenge`. Only `demo` and `invented` can reach the real model |
+| `question` | De 1 a 1000 caracteres; se trata como texto no confiable |
+| `context` | De 1 a 16 evidencias; `evidence_id` admite letras, dígitos y `_ . : -` |
+| `source` | `unknown` (por defecto), `demo`, `invented` o `challenge`. Solo `demo` e `invented` pueden llegar al modelo real |
 
-Response `200` (this one came from the offline client, which builds the answer from the evidence):
+Respuesta `200` (esta salió del cliente sin conexión, que arma la respuesta a partir de la evidencia):
 
 ```json
 {
@@ -287,155 +292,13 @@ Response `200` (this one came from the offline client, which builds the answer f
 }
 ```
 
-`warnings` can contain `LLM_RATE_LIMIT` when the provider was rate limited and the offline answer was
-used instead. Errors: `401` for a bad token, `422` when the schema or the evidence is invalid or the
-guards reject the content, and `503` with `{ "detail": "Explanation service unavailable." }` when the
-language-model provider fails; in that case the caller should show its own deterministic explanation.
+`warnings` puede traer `LLM_RATE_LIMIT` cuando el proveedor limitó el uso y se respondió sin conexión.
+Errores: `401` por token incorrecto; `422` cuando el esquema o la evidencia no son válidos o las guardas
+rechazan el contenido; y `503` con `{ "detail": "Explanation service unavailable." }` cuando falla el
+proveedor del modelo de lenguaje, caso en el que quien llama debe mostrar su propia explicación
+determinista.
 
-## Run it
-
-```bash
-python -m venv .venv
-# activate the environment, then install the pinned dependencies
-pip install -r requirements.lock
-python -m pytest -q
-ANALYTICS_TOKEN=change-me uvicorn app.main:app --host 0.0.0.0 --port 8001
-```
-
-On Windows PowerShell set the variable with `$env:ANALYTICS_TOKEN = "change-me"`. Use a real random
-token outside local development and never commit it.
-
-## Language model (optional)
-
-Disabled by default: the service answers with a deterministic, offline explanation. To enable Gemma
-through the Gemini API, set these environment variables (names only; never commit values):
-
-| Variable | Meaning |
-|---|---|
-| `LLM_ENABLED` | `1` to enable the real client |
-| `LLM_API_KEY` | API key, sent in the `x-goog-api-key` header, never in the URL |
-| `LLM_MODEL` | Model name |
-| `LLM_BASE_URL` | API base URL |
-| `LLM_SYSTEM_MODE` | `inline` (default) or `instruction` |
-
-Safeguards: only evidence marked `demo` or `invented` is ever sent; anything `unknown` or `challenge`
-is answered by the offline client without a network call. Evidence is aliased before sending, rate
-limits (HTTP 429) fall back to the offline answer, and other provider failures return 503. Free-tier
-prompts may be used by the provider to improve its products, so do not send real or personal data.
-The test against the real API is opt-in and skipped unless the variables are set.
-
-## Experiments
-
-`experiments/backtest.py` runs a fixed-horizon backtest: train once up to the cutoff, forecast the
-test months, and compare frozen policies on the same scenarios, per material and per class (error,
-bias, simulated service, cost, sensitivity). `experiments/report.py` writes CSV/JSON/Markdown to
-`experiments/reports/`, which is git-ignored. Do not commit reports built from private data.
-
-## Layout
-
-```
-app/        main.py, reference.py, api/, schemas/, forecasting/, simulation/,
-            supply_risk/, optimization/, assistant/
-experiments/ backtest.py, report.py
-tests/      unit/, contract/, integration/
-```
-
-## Backlog
-
-Pending work, grouped by priority and mapped to the playbook acceptance IDs, is in
-[`backlog.md`](backlog.md).
-
-## Known limits
-
-- The nested Core fixture was not available, so contract tests use local fixtures; compatibility with
-  the real Core is still to be verified (backlog item 1).
-- Tests use invented data only. The private challenge workbook is never part of this repository, so
-  checks against it are local and opt-in (backlog items 2 to 4).
-- The Docker image and a CI pipeline have not been built or run yet (backlog items 6 and 7).
-- `pip install -e .` fails because the build backend finds no package for the project name. Install
-  from `requirements.lock`; tests use `pythonpath = ["."]`.
-- Lead times are converted to months with `ceil(days / 30)` and a minimum of 1, a deliberate
-  simplification.
-- Expected values are fractional; physical quantities are integers. Reports keep them separate.
-- Alternative suppliers are never assumed; they need verified approval from the Core.
-
-## Resumen en español
-
-### Qué es
-
-Servicio privado de analítica para repuestos de bodega. Recibe una foto versionada (*snapshot*) de
-materiales, órdenes de compra y planes de mantenimiento, y devuelve recomendaciones numéricas
-explicables: qué pedir, cuánto, cuándo y qué tan riesgoso es no pedir. También ofrece un asistente
-que explica resultados que ya fueron calculados.
-
-No lee ninguna base de datos ni modifica nada. El Core autentica a los usuarios, carga los datos,
-llama a este servicio y guarda los resultados.
-
-> **Estado:** prototipo de hackathon. El código de analítica y asistente está completo y probado con
-> datos inventados. Lo pendiente (integración con el Core, comprobaciones con datos reales, CI) está en
-> [`backlog.md`](backlog.md). Los costos, las metas de servicio y los días de aprobación y recepción
-> son **supuestos** configurables, no valores medidos. Toda propuesta que cambie la política de
-> referencia de un material A o B queda marcada con `requires_technical` para revisión técnica.
-
-### Cómo funciona
-
-1. **Política de referencia** (`app/reference.py`). Para las clases A, B y C se calcula la rata anual
-   de consumo (RCA) con el consumo de 36 meses y la cantidad instalada. Luego
-   `PP = max(1, ceil(RCA × plazo / 360))` (punto de pedido) y `SM = max(PP, ceil(RCA × años))`
-   (stock máximo). La posición es stock más órdenes abiertas, y solo se sugiere pedir
-   `max(0, SM − posición)` cuando la posición es menor o igual que PP. Las clases D y E no tienen PP
-   ni SM. Los materiales nuevos sin historia usan `RCA = instalado × 0,10`. Una demanda observada en
-   cero nunca reduce la protección.
-2. **Pronóstico** (`app/forecasting/`). Promedio de 12 meses, suavizado exponencial simple, Croston,
-   SBA y TSB para demanda intermitente. El método se elige **solo con datos de desarrollo**, nunca con
-   el período de prueba, y siempre se reporta el promedio de referencia.
-3. **Simulación** (`app/simulation/`). Modelo mensual de stock con órdenes abiertas por mes de
-   llegada y sin pedidos pendientes de clientes (*backorders*); el faltante se registra cuando no se
-   cubre la demanda. Monte Carlo con semilla (300 iteraciones y semilla 42 por defecto), con meses de
-   demanda remuestreados y números aleatorios comunes para los plazos, de modo que las políticas se
-   comparan bajo los mismos escenarios.
-4. **Riesgo de proveedor** (`app/supply_risk/`). El perfil de plazos usa solo órdenes ya recibidas
-   (nada posterior al corte): proveedor y material si hay al menos 10 recepciones, luego familia y
-   luego global, con P50 y P90. La probabilidad de faltante usa llegadas con fecha: con stock 0, una
-   orden de 3 que llega en el mes 3 y demanda en el mes 1, hay alerta aunque la posición sea 3.
-5. **Planes D y E.** Se reparten stock y recepciones por fecha sin usar lo mismo dos veces. Si falta
-   cantidad, se indica cuánto pedir y la fecha límite (fecha de necesidad menos plazo y días de
-   aprobación y recepción). Cancelar un plan libera la reserva y recomienda revisar la orden
-   vinculada, sin cancelarla automáticamente.
-6. **Búsqueda de políticas** (`app/optimization/`). Prueba horizontes de 1 o 2 años, percentiles de
-   plazo (P50 a P95) y 0 a 3 unidades extra de protección. Conserva la referencia, nunca baja por sí
-   sola la protección de A y B, descarta lo que no cumple la meta de servicio y, si nada es factible,
-   devuelve el intercambio entre costo y servicio.
-7. **Asistente** (`app/assistant/`). Responde en español usando solo evidencia estructurada, cita
-   identificadores de evidencia válidos, rechaza cifras inventadas e instrucciones para actuar, y trata
-   el texto del usuario como no confiable.
-
-### Endpoints
-
-| Método y ruta | Para qué sirve |
-|---|---|
-| `GET /healthz`, `GET /readyz` | Estado del servicio |
-| `POST /internal/v1/analyze` | Ejecuta el análisis de un snapshot |
-| `POST /internal/v1/assistant` | Explica resultados ya calculados |
-
-Los dos `POST` exigen `Authorization: Bearer <ANALYTICS_TOKEN>`. Un token ausente o incorrecto da
-`401`, un cuerpo que no cumple el esquema da `422`, y si el proveedor del modelo de lenguaje falla
-da `503`, para que quien llama muestre su explicación determinista. Los cuerpos de petición y
-respuesta completos están en la sección [Reference](#reference) más arriba; los nombres de los
-campos y los códigos de razón se mantienen en inglés.
-
-Cómo leer un resultado de `analyze`:
-
-- `action` es `EXPEDITE` (apurar una orden), `BUY` (comprar), `REVIEW_POLICY`, `REVIEW_PLAN` o `NONE`.
-  `priority` es `HIGH`, `MEDIUM` o `LOW`, y `due_on` es la fecha límite de la acción.
-- `reference` es la política original y `proposal` la que sugiere el análisis.
-- `risk.p` es la proporción de trayectorias simuladas con al menos un faltante, y `first_window` el
-  primer mes en que ocurre.
-- Los materiales D y E no tienen pronóstico, riesgo ni política; sus `plan_actions` indican qué pedir
-  para cada plan y para cuándo.
-- Los mismos datos y la misma semilla siempre dan el mismo resultado.
-
-### Cómo ejecutarlo
+## Cómo ejecutarlo
 
 ```bash
 python -m venv .venv
@@ -448,27 +311,58 @@ ANALYTICS_TOKEN=cambiar uvicorn app.main:app --host 0.0.0.0 --port 8001
 En PowerShell define la variable con `$env:ANALYTICS_TOKEN = "cambiar"`. Fuera del desarrollo local
 usa un token aleatorio real y nunca lo subas al repositorio.
 
-### Modelo de lenguaje (opcional)
+## Modelo de lenguaje (opcional)
 
 Viene desactivado: el servicio responde con una explicación determinista y sin conexión. Para activar
 Gemma por la API de Gemini, define estas variables de entorno (solo los nombres; nunca subas valores):
-`LLM_ENABLED`, `LLM_API_KEY`, `LLM_MODEL`, `LLM_BASE_URL` y `LLM_SYSTEM_MODE` (`inline` por defecto,
-o `instruction`).
 
-Salvaguardas: solo la evidencia marcada `demo` o `invented` puede llegar al modelo real; lo
-`unknown` o `challenge` se responde sin llamada de red. La evidencia se anonimiza con alias antes de
-enviarla, un límite de uso (HTTP 429) cae a la respuesta sin conexión y otros fallos del proveedor
-devuelven 503. Con el nivel gratuito el proveedor puede usar los mensajes para mejorar sus productos,
-así que no envíes datos reales ni personales.
+| Variable | Significado |
+|---|---|
+| `LLM_ENABLED` | `1` para activar el cliente real |
+| `LLM_API_KEY` | Clave de la API; viaja en el encabezado `x-goog-api-key`, nunca en la URL |
+| `LLM_MODEL` | Nombre del modelo |
+| `LLM_BASE_URL` | URL base de la API |
+| `LLM_SYSTEM_MODE` | `inline` (por defecto) o `instruction` |
 
-### Límites conocidos
+Salvaguardas: solo la evidencia marcada `demo` o `invented` puede llegar al modelo real; lo `unknown`
+o `challenge` se responde sin llamada de red. La evidencia se anonimiza con alias antes de enviarla,
+un límite de uso (HTTP 429) cae a la respuesta sin conexión y otros fallos del proveedor devuelven
+503. Con el nivel gratuito el proveedor puede usar los mensajes para mejorar sus productos, así que no
+envíes datos reales ni personales. La prueba contra la API real es opcional y se salta si no están
+definidas las variables.
 
-- No se dispuso del fixture real del Core, así que las pruebas de contrato usan datos locales.
-- Las pruebas usan solo datos inventados; los datos privados del reto nunca forman parte de este
-  repositorio y cualquier comprobación con ellos es local y opcional.
-- La imagen de Docker y un flujo de CI aún no se han construido ni ejecutado.
+## Experimentos
+
+`experiments/backtest.py` ejecuta un backtest de horizonte fijo: entrena una vez hasta el corte,
+pronostica los meses de prueba y compara políticas congeladas bajo los mismos escenarios, por material
+y por clase (error, sesgo, servicio simulado, costo y sensibilidad). `experiments/report.py` escribe
+CSV, JSON y Markdown en `experiments/reports/`, que git ignora. No subas reportes construidos con
+datos privados.
+
+## Estructura
+
+```
+app/         main.py, reference.py, api/, schemas/, forecasting/, simulation/,
+             supply_risk/, optimization/, assistant/
+experiments/ backtest.py, report.py
+tests/       unit/, contract/, integration/
+```
+
+## Pendientes
+
+El trabajo pendiente, ordenado por prioridad y enlazado con los criterios de aceptación del
+playbook, está en [`backlog.md`](backlog.md).
+
+## Límites conocidos
+
+- No se dispuso del fixture real del Core, así que las pruebas de contrato usan datos locales; falta
+  comprobar la compatibilidad con el Core real (pendiente 1).
+- Las pruebas usan solo datos inventados. Los datos privados del reto nunca forman parte de este
+  repositorio, así que cualquier comprobación con ellos es local y opcional (pendientes 2 a 4).
+- La imagen de Docker y un flujo de CI aún no se han construido ni ejecutado (pendientes 6 y 7).
+- `pip install -e .` falla porque el sistema de construcción no encuentra un paquete con el nombre del
+  proyecto. Instala desde `requirements.lock`; las pruebas usan `pythonpath = ["."]`.
 - Los plazos pasan a meses con `ceil(días / 30)` y un mínimo de 1, una simplificación deliberada.
 - Los valores esperados son fraccionarios y las cantidades físicas son enteras; los reportes las
   mantienen separadas.
 - Nunca se asumen proveedores alternos; requieren una aprobación verificada por el Core.
-- El detalle de lo pendiente está en [`backlog.md`](backlog.md).
