@@ -1,74 +1,74 @@
 # Backlog
 
-Pending work for the analytics and assistant service, taken from the team playbook (Playbook 02,
-"Analítica predictiva e IA"). IDs such as `A03` or `R01` are the playbook's acceptance criteria.
-Core, database, frontend and deployment are tracked in other documents and are not listed here.
+Trabajo pendiente del servicio de analítica y asistente, tomado del playbook del equipo (Playbook 02,
+"Analítica predictiva e IA"). Los IDs como `A03` o `R01` son los criterios de aceptación del playbook.
+El Core, la base de datos, el frontend y el despliegue se siguen en otros documentos y no se listan aquí.
 
-Last reviewed: 2026-12-11 (after PR #1).
+Última revisión: 2026-12-11 (después del PR #1).
 
-## Status at a glance
+## Estado general
 
-| Area | Playbook IDs | Code | Verified with real data |
+| Área | IDs del playbook | Código | Verificado con datos reales |
 |---|---|---|---|
-| Reference policy | A01, A02 | Done | Reference rule checked against the parameter sheet locally (not part of the repo) |
-| Forecasting and selection | A03 to A06 | Done | No |
-| Simulation and optimization | A07 to A09 | Done | No |
-| Supply risk and D/E plans | R01 to R03 | Done | No |
-| Assistant | L01 | Done | Real model not tried |
-| Integration with the Core | INT-03 | Contract tests on local fixtures only | No |
-| QA report | 2+3 / QA | Report writer exists | Not produced |
-| CI, lint, types, Docker | Playbook CI list | Not done | n/a |
+| Política de referencia | A01, A02 | Hecho | La regla se comprobó en local contra la hoja de parámetros (no forma parte del repo) |
+| Pronóstico y selección | A03 a A06 | Hecho | No |
+| Simulación y optimización | A07 a A09 | Hecho | No |
+| Riesgo de proveedor y planes D/E | R01 a R03 | Hecho | No |
+| Asistente | L01 | Hecho | No se ha probado el modelo real |
+| Integración con el Core | INT-03 | Solo pruebas de contrato con fixtures locales | No |
+| Reporte de QA | 2+3 / QA | Existe el generador del reporte | No se ha producido |
+| CI, lint, tipos y Docker | Lista de CI del playbook | No hecho | n/a |
 
-"Verified with real data" means the private challenge workbook. It must stay out of this public
-repository, so any such check is local and opt-in.
+"Verificado con datos reales" se refiere al libro privado del reto. Debe quedar fuera de este
+repositorio público, así que cualquier comprobación con él es local y opcional.
 
-## P0: needed to call the playbook delivered
+## P0: necesario para dar el playbook por entregado
 
-1. **INT-03: contract test against the real Core.**
-   - Get the versioned fixture (`fixtures/request-analysis.json`) and `analytics.openapi.yaml` from the Core owner.
-   - Validate our responses against the OpenAPI file and confirm that incompatible schemas return 422.
-   - Confirm that a retry with the same input returns an identical result.
-   - Run the smoke commands from the playbook (`/healthz`, then `POST /internal/v1/analyze` with the bearer token).
-2. **A03: reproduce the forecast benchmark on the real workbook.**
-   - Add an opt-in test that reads the workbook path from the `RETO_XLSX` environment variable and skips when it is unset.
-   - Check the per-class MAE of the 12-month baseline and of SES (alpha 0.1) within 1e-6, plus the two material cases in the playbook.
-   - Use the requested-demand column for forecasting, not the delivered-consumption column.
-3. **A01 on the real workbook as a permanent opt-in test.** The 70 stocked materials match the parameter sheet today (checked by hand, locally); turn that check into the same kind of opt-in test.
-4. **A08 and QA: run the backtest and write the report with real data.**
-   - Train once up to the development cutoff, forecast the 12 test months, compare reference, P90 and optimized policies on the same scenarios.
-   - Report by class and by material: baseline and candidates, assumptions, versions, seeds, limits, and **unfavorable results**.
-   - Keep `experiments/reports/` out of git (already ignored) and do not publish figures derived from the challenge data.
-5. **Real language-model smoke test.**
-   - Set `LLM_ENABLED`, `LLM_API_KEY`, `LLM_MODEL` and `LLM_BASE_URL` in the environment (names only, never commit values) and run the opt-in test.
-   - Check whether the model accepts a separate system instruction; if it does, switch `LLM_SYSTEM_MODE` to `instruction`, otherwise keep `inline`.
-   - Check the provider's current rate limits and terms before any demo.
+1. **INT-03: prueba de contrato contra el Core real.**
+   - Pedir al responsable del Core el fixture versionado (`fixtures/request-analysis.json`) y `analytics.openapi.yaml`.
+   - Validar nuestras respuestas contra el archivo OpenAPI y confirmar que un esquema incompatible devuelve 422.
+   - Confirmar que un reintento con la misma entrada devuelve un resultado idéntico.
+   - Ejecutar los comandos de humo del playbook (`/healthz` y luego `POST /internal/v1/analyze` con el token bearer).
+2. **A03: reproducir el benchmark de pronóstico con el libro real.**
+   - Agregar una prueba opcional que lea la ruta del libro de la variable de entorno `RETO_XLSX` y se salte si no está definida.
+   - Comprobar el MAE por clase del promedio de 12 meses y de SES (alfa 0,1) con tolerancia de 1e-6, más los dos casos de material del playbook.
+   - Usar la columna de demanda solicitada para pronosticar, no la de consumo entregado.
+3. **A01 con el libro real como prueba opcional permanente.** Los 70 materiales con stock coinciden hoy con la hoja de parámetros (comprobado a mano, en local); convertir esa comprobación en el mismo tipo de prueba opcional.
+4. **A08 y QA: ejecutar el backtest y escribir el reporte con datos reales.**
+   - Entrenar una vez hasta el corte de desarrollo, pronosticar los 12 meses de prueba y comparar las políticas de referencia, P90 y optimizada bajo los mismos escenarios.
+   - Reportar por clase y por material: referencia y candidatas, supuestos, versiones, semillas, límites y **resultados desfavorables**.
+   - Mantener `experiments/reports/` fuera de git (ya está ignorado) y no publicar cifras derivadas de los datos del reto.
+5. **Prueba de humo con el modelo de lenguaje real.**
+   - Definir `LLM_ENABLED`, `LLM_API_KEY`, `LLM_MODEL` y `LLM_BASE_URL` en el entorno (solo los nombres; nunca subir valores) y ejecutar la prueba opcional.
+   - Comprobar si el modelo acepta una instrucción de sistema separada; si la acepta, cambiar `LLM_SYSTEM_MODE` a `instruction`; si no, dejar `inline`.
+   - Revisar los límites de uso y los términos vigentes del proveedor antes de cualquier demostración.
 
-## P1: engineering and delivery
+## P1: ingeniería y entrega
 
-6. **CI:** `pytest -q`, lint and type checks, contract tests, Docker build and smoke test.
-7. **Docker:** build and run the image from the scaffold; it has never been built. Run it with a real `ANALYTICS_TOKEN`.
-8. **Packaging:** `pip install -e ".[dev]"` fails because the build backend finds no package. Fix with `[tool.hatch.build.targets.wheel] packages = ["app"]` in `pyproject.toml`.
-9. **Lockfile:** `requirements.lock` only pins direct dependencies; generate a full transitive lock before deployment.
-10. **Readiness:** `/readyz` always returns `ready`; make it reflect real dependencies if any are added.
-11. **Missing metric:** the playbook lists the accumulated annual absolute error next to MAE, bias and simulated service; only MAE, bias and service are reported today.
+6. **CI:** `pytest -q`, lint y verificación de tipos, pruebas de contrato, construcción de Docker y prueba de humo.
+7. **Docker:** construir y ejecutar la imagen del esqueleto; nunca se ha construido. Ejecutarla con un `ANALYTICS_TOKEN` real.
+8. **Empaquetado:** `pip install -e ".[dev]"` falla porque el sistema de construcción no encuentra un paquete. Se arregla con `[tool.hatch.build.targets.wheel] packages = ["app"]` en `pyproject.toml`.
+9. **Archivo de bloqueo:** `requirements.lock` solo fija dependencias directas; generar uno completo con las transitivas antes de desplegar.
+10. **Disponibilidad:** `/readyz` siempre devuelve `ready`; hacer que refleje dependencias reales si se agregan.
+11. **Métrica faltante:** el playbook lista el error absoluto acumulado anual junto al MAE, el sesgo y el servicio simulado; hoy solo se reportan MAE, sesgo y servicio.
 
-## P2: decisions to confirm with the team
+## P2: decisiones por confirmar con el equipo
 
-12. **New items without history.** The playbook asks for a teaching estimate of `RCA / 12` with the `NEW_CODE` state and no MAE. The implementation uses randomized rounding so that the expectation is `RCA / 12`. Confirm that this is acceptable.
-13. **Service constraint.** Targets (B 95 %, A 90 %, C 90 %) are applied to the median simulated service. The playbook calls them experimental targets, not guarantees; ADIN should confirm them.
-14. **Cost assumptions.** Holding rate, shortage multipliers, order cost and urgency surcharge are the playbook's fictitious values. Replace or bound them with real values before presenting cost results.
-15. **Internal SLAs.** Approval 15 days and receipt 5 days are assumptions; confirm they are not already included in the lead times.
-16. **Calibration window.** Policy calibration uses the latest 12 development months; the playbook suggests rolling development windows (train 24 and validate 12, train 36 and validate 12). Confirm the choice.
-17. **Dependency change.** `httpx` moved from development to runtime dependencies because the assistant client uses it.
-18. **Supplier minimum sample.** The threshold of 10 receipts for the supplier-and-material profile is a proposal.
+12. **Ítems nuevos sin historia.** El playbook pide una estimación pedagógica de `RCA / 12` con el estado `NEW_CODE` y sin MAE. La implementación usa redondeo aleatorio para que la esperanza sea `RCA / 12`. Confirmar que es aceptable.
+13. **Restricción de servicio.** Las metas (B 95 %, A 90 %, C 90 %) se aplican a la mediana del servicio simulado. El playbook las llama metas experimentales, no garantías; ADIN debe confirmarlas.
+14. **Supuestos de costo.** La tasa de mantenimiento, los multiplicadores de faltante, el costo por orden y el recargo por urgencia son los valores ficticios del playbook. Sustituirlos o acotarlos con valores reales antes de presentar resultados de costo.
+15. **SLA internos.** Aprobación de 15 días y recepción de 5 días son supuestos; confirmar que no estén ya incluidos en los plazos de entrega.
+16. **Ventana de calibración.** La calibración de políticas usa los últimos 12 meses de desarrollo; el playbook sugiere ventanas de desarrollo móviles (entrenar 24 y validar 12, entrenar 36 y validar 12). Confirmar la elección.
+17. **Cambio de dependencia.** `httpx` pasó de dependencia de desarrollo a dependencia normal porque la usa el cliente del asistente.
+18. **Muestra mínima por proveedor.** El umbral de 10 recepciones para el perfil de proveedor y material es una propuesta.
 
-## P3: later iterations (explicitly out of the first delivery)
+## P3: iteraciones posteriores (fuera de la primera entrega)
 
-- Function calling for the assistant: the Core executes allow-listed tools with the user's permissions and returns evidence. An MCP adapter could come after that.
-- Rolling-origin evaluation, if wanted, must be labelled as a different experiment from the fixed-horizon backtest.
-- Alternative suppliers: only with approval verified by the Core; the data does not prove they exist.
-- Compare more forecasting candidates if the real-data report shows the current ones fall short for class A or B.
+- Llamado a funciones para el asistente: el Core ejecuta herramientas de una lista permitida con los permisos del usuario y devuelve evidencia. Un adaptador MCP podría venir después.
+- La evaluación con origen móvil (*rolling-origin*), si se quiere, debe etiquetarse como un experimento distinto del backtest de horizonte fijo.
+- Proveedores alternos: solo con aprobación verificada por el Core; los datos no prueban que existan.
+- Comparar más candidatos de pronóstico si el reporte con datos reales muestra que los actuales se quedan cortos en las clases A o B.
 
-## Not in scope here
+## Fuera de alcance aquí
 
-Core, jobs and workers, persistence, authentication of end users, frontend and deployment.
+Core, trabajos y procesos en segundo plano, persistencia, autenticación de usuarios finales, frontend y despliegue.
