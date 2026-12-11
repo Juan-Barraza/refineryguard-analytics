@@ -11,7 +11,7 @@ from app.optimization.search import SearchResult
 from app.schemas.assistant import ReasonCode
 from app.simulation.metrics import CostAssumptions
 from app.supply_risk.lead_time import LeadProfile, ProfileLevel
-from app.supply_risk.plans import PlanAllocation
+from app.supply_risk.plans import PlanAction
 
 MaterialClass = Literal["A", "B", "C", "D", "E"]
 StockedClass = Literal["A", "B", "C"]
@@ -105,6 +105,7 @@ class AnalysisRequest(SnapshotInput):
     materials: list[Material] = Field(min_length=1)
     orders: list[PurchaseOrder] = Field(default_factory=list)
     plans: list[MaterialPlan] = Field(default_factory=list)
+    # Assumed internal SLAs when the snapshot does not supply them.
     approval_days: Days = 15
     receipt_days: Days = 5
 
@@ -153,6 +154,16 @@ class RiskResult(BaseModel):
         )
 
 
+class PlanActionResult(BaseModel):
+    plan_id: str
+    action: PlanAction
+    qty: int
+    due_on: date
+    stock_reserved: int
+    receipts_reserved: int
+    linked_order_id: str | None
+
+
 class MaterialResult(BaseModel):
     code: str
     forecast: Selection | None = None
@@ -165,7 +176,7 @@ class MaterialResult(BaseModel):
     reason_codes: list[ReasonCode] = Field(default_factory=list)
     requires_technical: bool = False
     simulation: SearchResult | None = None
-    plan_actions: list[PlanAllocation] = Field(default_factory=list)
+    plan_actions: list[PlanActionResult] = Field(default_factory=list)
 
 
 class AnalysisResponse(BaseModel):

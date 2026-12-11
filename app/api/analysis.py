@@ -1,4 +1,4 @@
-"""Run the stocked-material analytics pipeline for an authorized Core snapshot."""
+"""Run stock analytics and plan reservations for an authorized Core snapshot."""
 
 from collections import defaultdict
 from dataclasses import replace
@@ -10,9 +10,14 @@ from app.api.auth import require_token
 from app.forecasting.selection import monthly_demand, select_method
 from app.optimization.search import search_policy
 from app.reference import reference, reorder_quantity
-from app.schemas.analysis import AnalysisRequest, AnalysisResponse, Material, MaterialResult, PolicyResult, RiskResult
+from app.schemas.analysis import (
+    AnalysisRequest, AnalysisResponse, Material, MaterialPlan, MaterialResult, PlanActionResult,
+    PolicyResult, RiskResult,
+)
+from app.schemas.assistant import ReasonCode
 from app.simulation.engine import Snapshot, sample_scenarios
 from app.supply_risk.lead_time import LeadProfile, Order, profile
+from app.supply_risk.plans import Plan, PlanReceipt, allocate_plans
 from app.supply_risk.projection import OpenOrder, lead_paths_for_orders, shortage_probability
 
 router = APIRouter(prefix="/internal/v1", tags=["analysis"], dependencies=[Depends(require_token)])
@@ -30,6 +35,9 @@ def analyze(request: AnalysisRequest) -> AnalysisResponse:
         for order in orders if order.received_on is not None and order.received_on <= request.as_of
     ]
     outstanding = defaultdict(list)
+    planned = defaultdict(list)
+    for plan in request.plans:
+        planned[plan.material_code].append(plan)
     suppliers = {}
     for order in orders:
         if order.received_on is None or order.received_on > request.as_of:
@@ -40,13 +48,13 @@ def analyze(request: AnalysisRequest) -> AnalysisResponse:
 
     results = []
     for material in request.materials:
+        open_orders = outstanding[material.code]
         if material.material_class in ("D", "E"):
-            results.append(MaterialResult(code=material.code))
+            results.append(_planned(request, material, planned[material.code], open_orders))
             continue
         received = profile(
             history, request.as_of, supplier=material.supplier, material=material.code, family=material.family,
         )
-        open_orders = outstanding[material.code]
         profiles = [
             profile(history, request.as_of, supplier=suppliers[order.order_id],
                     material=material.code, family=material.family)
@@ -134,3 +142,43 @@ def _stocked(
     elif result.action == "NONE" and first is not None:
         result.action, result.priority, result.due_on = "REVIEW_POLICY", "HIGH", request.as_of
     return result
+
+
+def _planned(
+    request: AnalysisRequest, material: Material, plans: list[MaterialPlan], orders: list[OpenOrder],
+) -> MaterialResult:
+    allocations = allocate_plans(
+        [
+            Plan(
+                plan.plan_id, plan.quantity, plan.needed_on,
+                material.lead_days if plan.lead_days is None else plan.lead_days,
+                plan.cancelled, plan.linked_order_id,
+            )
+            for plan in plans
+        ],
+        material.stock,
+        [PlanReceipt(order.order_id, order.quantity, order.promised_on) for order in orders],
+        as_of=request.as_of, approval=request.approval_days, receipt=request.receipt_days,
+    )
+    actions = [
+        PlanActionResult(
+            plan_id=row.plan_id, action=row.action, qty=row.gap, due_on=row.latest_start or request.as_of,
+            stock_reserved=row.stock, receipts_reserved=row.receipts, linked_order_id=row.linked_order_id,
+        )
+        for row in allocations if row.action is not None
+    ]
+    if not actions:
+        return MaterialResult(code=material.code, reason_codes=["NO_PLAN_ACTION"])
+
+    reasons: list[ReasonCode] = []
+    if any(action.qty for action in actions):
+        reasons.append("PLAN_GAP")
+    escalated = any(action.action == "ESCALATE" for action in actions)
+    if escalated:
+        reasons.append("PLAN_DEADLINE_PASSED")
+    if any(action.action == "REVIEW_LINKED_ORDER" for action in actions):
+        reasons.append("CANCELLED_PLAN_LINKED_ORDER")
+    return MaterialResult(
+        code=material.code, action="REVIEW_PLAN", priority="HIGH" if escalated else "MEDIUM",
+        due_on=min(action.due_on for action in actions), reason_codes=reasons, plan_actions=actions,
+    )

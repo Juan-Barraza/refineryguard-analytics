@@ -89,3 +89,40 @@ def test_analyze_when_reference_calls_for_purchase(client):
     result = client.post("/internal/v1/analyze", json=body).json()["results"][0]
     assert result["action"] == "BUY"
     assert result["reference"]["qty"] > 0
+
+
+def test_analyze_allocates_de_plans_and_returns_plan_actions_without_policy(client):
+    body = request_body()
+    part = body["materials"][0]
+    body["materials"] = [
+        {**part, "code": "PLAN-D", "material_class": "D", "stock": 8, "lead_days": 30},
+        {**part, "code": "PLAN-E", "material_class": "E", "stock": 0},
+    ]
+    body["approval_days"] = 0
+    body["receipt_days"] = 0
+    body["orders"] = [{**body["orders"][0], "material_code": "PLAN-D"}]
+    body["plans"] = [
+        {"plan_id": "early", "material_code": "PLAN-D", "quantity": 6, "needed_on": "2027-05-20"},
+        {"plan_id": "later", "material_code": "PLAN-D", "quantity": 6, "needed_on": "2027-06-15"},
+        {"plan_id": "cancelled", "material_code": "PLAN-E", "quantity": 5, "needed_on": "2027-06-01",
+         "cancelled": True, "linked_order_id": "linked-po"},
+    ]
+    response = client.post("/internal/v1/analyze", json=body)
+    assert response.status_code == 200, response.json()
+    first, second = response.json()["results"]
+    for row in (first, second):
+        assert row["action"] == "REVIEW_PLAN"
+        assert row["reference"] is row["proposal"] is row["simulation"] is None
+    assert first["plan_actions"] == [{
+        "plan_id": "later", "action": "ORDER", "qty": 4, "due_on": "2027-05-16",
+        "stock_reserved": 2, "receipts_reserved": 0, "linked_order_id": None,
+    }]
+    assert first["due_on"] == "2027-05-16"
+    assert second["plan_actions"][0]["action"] == "REVIEW_LINKED_ORDER"
+    assert second["plan_actions"][0]["linked_order_id"] == "linked-po"
+    assert second["plan_actions"][0]["qty"] == 0
+
+    body["as_of"] = "2027-05-17"
+    escalated = client.post("/internal/v1/analyze", json=body).json()["results"][0]
+    assert escalated["priority"] == "HIGH"
+    assert any(item["action"] == "ESCALATE" for item in escalated["plan_actions"])
