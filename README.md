@@ -298,18 +298,46 @@ rechazan el contenido; y `503` con `{ "detail": "Explanation service unavailable
 proveedor del modelo de lenguaje, caso en el que quien llama debe mostrar su propia explicación
 determinista.
 
-## Cómo ejecutarlo
+## Cómo ejecutarlo y probarlo
+
+Desde la carpeta del repositorio:
 
 ```bash
 python -m venv .venv
-# activa el entorno e instala las dependencias fijadas
-pip install -r requirements.lock
-python -m pytest -q
-ANALYTICS_TOKEN=cambiar uvicorn app.main:app --host 0.0.0.0 --port 8001
+.venv/Scripts/python -m pip install -r requirements.lock   # Linux/macOS: .venv/bin/python
+.venv/Scripts/python -m pytest -q
+ANALYTICS_TOKEN=cambiar .venv/Scripts/python -m uvicorn app.main:app --host 127.0.0.1 --port 8001
 ```
 
 En PowerShell define la variable con `$env:ANALYTICS_TOKEN = "cambiar"`. Fuera del desarrollo local
-usa un token aleatorio real y nunca lo subas al repositorio.
+usa un token aleatorio real y nunca lo subas al repositorio. Usa `--host 0.0.0.0` solo si otra
+máquina debe llamar al servicio: deja el puerto expuesto en tu red.
+
+| Comando | Qué hace |
+|---|---|
+| `pip install -r requirements.lock` | Instala las versiones exactas de las librerías. |
+| `python -m pytest -q` | Corre las 63 pruebas (unitarias, de contrato e integración). |
+| `python -m pytest tests/unit -q` | Solo las unitarias, que son las más rápidas. |
+| `uvicorn app.main:app --port 8001` | Levanta el servicio. Los endpoints `POST` exigen `ANALYTICS_TOKEN`. |
+
+Prueba rápida con el servicio levantado:
+
+```bash
+curl -fsS http://127.0.0.1:8001/healthz
+curl -fsS http://127.0.0.1:8001/readyz
+curl -sS -X POST http://127.0.0.1:8001/internal/v1/analyze \
+  -H "Authorization: Bearer $ANALYTICS_TOKEN" -H "Content-Type: application/json" \
+  --data @peticion.json    # el cuerpo de ejemplo está en la sección Endpoints
+```
+
+Sin el encabezado `Authorization` el `POST` responde `401`.
+
+Notas:
+
+- `pip install -e ".[dev]"` aún falla: `hatchling` no encuentra el paquete (backlog, ítem 8).
+- `make contract-test` y `make smoke` del playbook no existen aquí: pertenecen al Core.
+- La prueba con el modelo real es opcional y se activa solo con sus variables de entorno
+  (`tests/integration/live_gemini.py`).
 
 ## Modelo de lenguaje (opcional)
 
