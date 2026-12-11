@@ -31,3 +31,6 @@ dist/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Generated experiment reports (may derive from private data)
+/experiments/reports/

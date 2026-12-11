@@ -62,6 +62,16 @@ def p90_policy(ref: RefResult, lead_days: Sequence[int]) -> Policy:
     return Policy(pp, max(pp, ref.sm))
 
 
+def policy_for_settings(
+    annual_demand: Decimal, lead_days: Sequence[int], settings: Settings, *,
+    minimum: Policy | None = None,
+) -> Policy:
+    lead = Decimal(str(np.percentile(lead_days, settings.lead_percentile)))
+    pp = max(minimum.pp if minimum else 1, ceil_decimal(annual_demand * lead / 360) + settings.extra_units)
+    sm = max(pp, minimum.sm if minimum else 1, ceil_decimal(annual_demand * settings.years) + settings.extra_units)
+    return Policy(pp, sm)
+
+
 def search_policy(
     snapshot: Snapshot, ref: RefResult | None, annual_demand: Decimal, *,
     targets: Mapping[str, float] | None = None,
@@ -90,16 +100,12 @@ def search_policy(
 
     reference = evaluate(Policy(ref.pp, ref.sm))
     logistics = evaluate(p90_policy(ref, snapshot.lead_days))
-    percentiles = {
-        percentage: Decimal(str(np.percentile(snapshot.lead_days, percentage)))
-        for percentage in (50, 75, 90, 95)
-    }
-    for years, percentage, extra in product((1, 2), percentiles, range(4)):
-        pp = max(1, ceil_decimal(annual_demand * percentiles[percentage] / 360) + extra)
-        sm = max(pp, ceil_decimal(annual_demand * years) + extra)
-        if preserve_protection and (pp < ref.pp or sm < ref.sm):
+    for years, percentage, extra in product((1, 2), (50, 75, 90, 95), range(4)):
+        settings = Settings(years, percentage, extra)
+        policy = policy_for_settings(annual_demand, snapshot.lead_days, settings)
+        if preserve_protection and (policy.pp < ref.pp or policy.sm < ref.sm):
             continue
-        evaluate(Policy(pp, sm), Settings(years, percentage, extra))
+        evaluate(policy, settings)
 
     eligible = [
         item for item in comparisons.values()
