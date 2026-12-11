@@ -8,7 +8,11 @@ results that were already computed.
 It never reads a database and never changes anything. The Core application authenticates users,
 loads the data, calls this service, and stores the results.
 
-> **Status:** hackathon prototype. Costs, service targets and internal approval/receipt days are
+> **Status:** hackathon prototype. The code for the analytics and assistant parts is complete and
+> covered by tests on invented data; what is still pending (integration with the Core, checks on real
+> data, CI) is listed in [`backlog.md`](backlog.md).
+>
+> Also:  Costs, service targets and internal approval/receipt days are
 > **assumptions** (configurable), not measured values. Results are estimates under those assumptions
 > and any proposal that changes the reference policy of a class A or B material is flagged
 > `requires_technical`.
@@ -334,10 +338,18 @@ experiments/ backtest.py, report.py
 tests/      unit/, contract/, integration/
 ```
 
+## Backlog
+
+Pending work, grouped by priority and mapped to the playbook acceptance IDs, is in
+[`backlog.md`](backlog.md).
+
 ## Known limits
 
 - The nested Core fixture was not available, so contract tests use local fixtures; compatibility with
-  the real Core is still to be verified.
+  the real Core is still to be verified (backlog item 1).
+- Tests use invented data only. The private challenge workbook is never part of this repository, so
+  checks against it are local and opt-in (backlog items 2 to 4).
+- The Docker image and a CI pipeline have not been built or run yet (backlog items 6 and 7).
 - `pip install -e .` fails because the build backend finds no package for the project name. Install
   from `requirements.lock`; tests use `pythonpath = ["."]`.
 - Lead times are converted to months with `ceil(days / 30)` and a minimum of 1, a deliberate
