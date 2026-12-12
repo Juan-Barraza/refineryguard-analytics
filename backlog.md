@@ -10,8 +10,8 @@ El Core, la base de datos, el frontend y el despliegue se siguen en otros docume
 
 | Área | IDs del playbook | Código | Verificado con datos reales |
 |---|---|---|---|
-| Política de referencia | A01, A02 | Hecho | La regla se comprobó en local contra la hoja de parámetros (no forma parte del repo) |
-| Pronóstico y selección | A03 a A06 | Hecho | No |
+| Política de referencia | A01, A02 | Hecho | Sí: prueba opcional `tests/opt_in` contra la hoja de parámetros (A01) |
+| Pronóstico y selección | A03 a A06 | Hecho | A03 sí: prueba opcional del benchmark de MAE; A04 a A06 no |
 | Simulación y optimización | A07 a A09 | Hecho | No |
 | Riesgo de proveedor y planes D/E | R01 a R03 | Hecho | No |
 | Asistente | L01 | Hecho | No se ha probado el modelo real |
@@ -29,11 +29,11 @@ repositorio público, así que cualquier comprobación con él es local y opcion
    - Validar nuestras respuestas contra el archivo OpenAPI y confirmar que un esquema incompatible devuelve 422.
    - Confirmar que un reintento con la misma entrada devuelve un resultado idéntico.
    - Ejecutar los comandos de humo del playbook (`/healthz` y luego `POST /internal/v1/analyze` con el token bearer).
-2. **A03: reproducir el benchmark de pronóstico con el libro real.**
+2. **A03: reproducir el benchmark de pronóstico con el libro real.** (Hecho: `tests/opt_in/test_real_workbook.py`.)
    - Agregar una prueba opcional que lea la ruta del libro de la variable de entorno `RETO_XLSX` y se salte si no está definida.
    - Comprobar el MAE por clase del promedio de 12 meses y de SES (alfa 0,1) con tolerancia de 1e-6, más los dos casos de material del playbook.
    - Usar la columna de demanda solicitada para pronosticar, no la de consumo entregado.
-3. **A01 con el libro real como prueba opcional permanente.** Los 70 materiales con stock coinciden hoy con la hoja de parámetros (comprobado a mano, en local); convertir esa comprobación en el mismo tipo de prueba opcional.
+3. **A01 con el libro real como prueba opcional permanente.** (Hecho: la misma prueba compara los materiales A, B y C con la hoja de parámetros: RCA con tolerancia 1e-8 y PP, SM y cantidad exactos; D y E devuelven política nula.)
 4. **A08 y QA: ejecutar el backtest y escribir el reporte con datos reales.**
    - Entrenar una vez hasta el corte de desarrollo, pronosticar los 12 meses de prueba y comparar las políticas de referencia, P90 y optimizada bajo los mismos escenarios.
    - Reportar por clase y por material: referencia y candidatas, supuestos, versiones, semillas, límites y **resultados desfavorables**.
