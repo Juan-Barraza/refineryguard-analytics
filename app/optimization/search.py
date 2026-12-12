@@ -1,1 +1,0 @@
-"""Optimization search placeholder."""

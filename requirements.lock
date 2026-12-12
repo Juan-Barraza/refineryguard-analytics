@@ -1,9 +1,11 @@
-# Direct dependency lock (exact versions); generate a full transitive lock with uv before deployment.
+# Núcleo analítico (versiones mínimas probadas: pandas 2.2+ / 3.0, numpy 1.26+ / 2.x)
+numpy>=1.26
+pandas>=2.2
+openpyxl>=3.1
+tabulate>=0.9
+pytest>=8.3
+# API (P2, opcional)
 fastapi==0.115.12
 uvicorn[standard]==0.34.2
 pydantic==2.11.4
-numpy==2.2.5
-scipy==1.15.3
-pandas==2.2.3
-pytest==8.3.5
 httpx==0.28.1
