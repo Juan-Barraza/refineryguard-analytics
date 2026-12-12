@@ -6,6 +6,7 @@ import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+from typing import Literal
 
 from app.schemas.assistant import Evidence, Source
 
@@ -23,6 +24,7 @@ ACTION_CLAIM = re.compile(
     rf"|(?:^|[.!?;:\n])\s*(?:[¡¿\"«]\s*)?(?:por favor[, ]+)?{ACTION_COMMAND}\b",
     re.IGNORECASE,
 )
+MINIMUM_STOCK_CLAIM = re.compile(r"\bstock\s+m[ií]nimo\s*(?:\(\s*sm\s*\)|(?:es|de|:|=)\s*\d)", re.IGNORECASE)
 VALUE_FIELDS = ("stock", "pp", "sm", "qty", "p_shortage")
 SAFE_WARNINGS = {"INCERTIDUMBRE", "REVISION_HUMANA", "LLM_RATE_LIMIT"}
 
@@ -36,6 +38,7 @@ class Answer:
     answer: str
     evidence_ids: list[str]
     warnings: list[str]
+    provider: Literal["local", "gemini"] = "local"
 
 
 def validate_context(context: Sequence[Evidence]) -> dict[str, Evidence]:
@@ -74,6 +77,8 @@ def validate_answer(payload: object, context: dict[str, Evidence]) -> Answer:
     plain_text = normalized.translate(str.maketrans("", "", "*_`"))
     if ACTION_CLAIM.search(plain_text) or "@" in normalized or "://" in normalized:
         raise GuardError("Explanation contains disallowed content.")
+    if MINIMUM_STOCK_CLAIM.search(plain_text):
+        raise GuardError("Evidence does not contain a minimum stock target.")
     try:
         for match in NUMBER.finditer(normalized):
             number = Decimal(match.group().replace(",", "."))
@@ -98,5 +103,7 @@ def model_context(context: dict[str, Evidence]) -> dict[str, Evidence]:
     }
 
 
-def allow_demo(source: Source, context: dict[str, Evidence]) -> bool:
+def allow_provider(source: Source, context: dict[str, Evidence], *, allow_challenge: bool = False) -> bool:
+    if source == "challenge":
+        return allow_challenge and all(item.source == "challenge" for item in context.values())
     return source in ("demo", "invented") and all(item.source != "challenge" for item in context.values())

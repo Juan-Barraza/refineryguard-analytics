@@ -8,7 +8,7 @@ from time import sleep
 
 import httpx
 
-from app.assistant.guards import Answer, allow_demo, model_context, validate_answer, validate_context
+from app.assistant.guards import Answer, allow_provider, model_context, validate_answer, validate_context
 from app.assistant.prompt import SYSTEM_PROMPT, build_prompt
 from app.schemas.assistant import Evidence, Source
 
@@ -28,6 +28,7 @@ class HttpLLM:
     def __init__(
         self, *, api_key: str, model: str, base_url: str, system_mode: str = "inline",
         transport: httpx.BaseTransport | None = None, sleep: Callable[[float], None] = sleep,
+        allow_challenge: bool = False,
     ) -> None:
         model = model.removeprefix("models/")
         try:
@@ -45,10 +46,11 @@ class HttpLLM:
         self._mode = system_mode
         self._transport = transport
         self._sleep = sleep
+        self._allow_challenge = allow_challenge
 
     def reply(self, question: str, context: dict[str, Evidence], *, source: Source) -> Answer:
-        if not allow_demo(source, context):
-            raise GeminiError("Gemini requires explicitly marked synthetic evidence.")
+        if not allow_provider(source, context, allow_challenge=self._allow_challenge):
+            raise GeminiError("Evidence source is not enabled for Gemini.")
         aliased = model_context(validate_context(list(context.values())))
         user_text = build_prompt(question, aliased)
         if self._mode == "inline":
@@ -74,7 +76,7 @@ class HttpLLM:
         except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError):
             raise GeminiError("Invalid or unavailable provider response.") from None
         to_original = dict(zip(aliased, context))
-        return replace(validated, evidence_ids=[to_original[alias] for alias in validated.evidence_ids])
+        return replace(validated, evidence_ids=[to_original[alias] for alias in validated.evidence_ids], provider="gemini")
 
     def _generate(self, payload: dict) -> dict:
         with httpx.Client(

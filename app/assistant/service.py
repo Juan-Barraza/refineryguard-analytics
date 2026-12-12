@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import Protocol
 
 from app.assistant.gemini import GeminiError, HttpLLM, RateLimited
-from app.assistant.guards import Answer, allow_demo, validate_answer, validate_context
+from app.assistant.guards import Answer, allow_provider, validate_answer, validate_context
 from app.schemas.assistant import Evidence, Source
 
 
@@ -47,8 +47,12 @@ class StubLLM:
         )
 
 
+def env_enabled(name: str) -> bool:
+    return os.environ.get(name, "").casefold() in {"1", "true", "yes", "on"}
+
+
 def client_from_env() -> LLMClient:
-    if os.environ.get("LLM_ENABLED", "").casefold() not in {"1", "true", "yes", "on"}:
+    if not env_enabled("LLM_ENABLED"):
         return StubLLM()
     key = os.environ.get("LLM_API_KEY")
     if not key:
@@ -57,6 +61,7 @@ def client_from_env() -> LLMClient:
         api_key=key, model=os.environ.get("LLM_MODEL", ""),
         base_url=os.environ.get("LLM_BASE_URL", ""),
         system_mode=os.environ.get("LLM_SYSTEM_MODE", "inline"),
+        allow_challenge=env_enabled("LLM_ALLOW_CHALLENGE"),
     )
 
 
@@ -64,7 +69,7 @@ def explain(
     question: str, context: list[Evidence], *, source: Source = "unknown",
 ) -> Answer:
     evidence = validate_context(context)
-    if not allow_demo(source, evidence):
+    if not allow_provider(source, evidence, allow_challenge=env_enabled("LLM_ALLOW_CHALLENGE")):
         return StubLLM().reply(question, evidence, source=source)
     try:
         return client_from_env().reply(question, evidence, source=source)

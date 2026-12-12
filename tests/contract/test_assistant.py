@@ -50,9 +50,20 @@ def test_assistant_checks_auth_and_returns_deterministic_spanish_evidence(monkey
         ("Stock 9", ["demo"], {}),
         ("Stock 1", ["demo"], {"action": "BUY"}),
         ("Stock 1; compra confirmada", ["demo"], {}),
+        ("Stock mínimo (SM) de 5.", ["demo"], {}),
+        ("El stock mínimo es 5.", ["demo"], {}),
     ],
 )
 def test_output_guard_checks_citations_numbers_and_response_shape(answer, ids, extra):
-    context = validate_context([Evidence(evidence_id="demo", stock=1), Evidence(evidence_id="other", stock=9)])
+    context = validate_context([Evidence(evidence_id="demo", stock=1, sm=5), Evidence(evidence_id="other", stock=9)])
     with pytest.raises(GuardError):
         validate_answer({"answer": answer, "evidence_ids": ids, "warnings": [], **extra}, context)
+
+
+def test_maximum_stock_terminology_is_accepted():
+    evidence = validate_context([Evidence(evidence_id="demo", sm=5)])
+    answer = validate_answer(
+        {"answer": "Stock máximo (SM): 5.", "evidence_ids": ["demo"], "warnings": []},
+        evidence,
+    )
+    assert answer.evidence_ids == ["demo"]

@@ -56,7 +56,31 @@ def test_generate_content_only_sends_aliased_structured_demo_data(mode, monkeypa
     assert "2" in answer.answer
 
 
+def test_challenge_opt_in_uses_gemini_with_aliased_evidence(monkeypatch):
+    monkeypatch.setenv("LLM_ENABLED", "1")
+    monkeypatch.setenv("LLM_ALLOW_CHALLENGE", "1")
+
+    def echo(request):
+        body = json.loads(request.content)
+        text = body["contents"][0]["parts"][0]["text"]
+        assert "original:private:1" not in text and "private label" not in text
+        assert "555" not in text
+        assert json.loads(text.split("\n\n", 1)[1])["evidencia"] == [
+            {"evidence_id": "e1", "pp": 2, "reason_codes": []}
+        ]
+        return accepted()
+
+    client = HttpLLM(api_key="mock-key", model="demo-model", base_url="https://example.test/v1beta",
+                     transport=httpx.MockTransport(echo), allow_challenge=True)
+    monkeypatch.setattr(service, "client_from_env", lambda: client)
+    result = service.explain("Stock de 555", evidence("challenge"), source="challenge")
+    assert result.provider == "gemini"
+    assert result.evidence_ids == ["original:private:1"]
+    assert service.explain("Stock", evidence("unknown"), source="challenge").provider == "local"
+
+
 def test_source_guard_prevents_transport_and_environment_lookup(monkeypatch):
+    monkeypatch.delenv("LLM_ALLOW_CHALLENGE", raising=False)
     def forbidden(*args):
         pytest.fail("Source guard must run before selecting or contacting the provider.")
 

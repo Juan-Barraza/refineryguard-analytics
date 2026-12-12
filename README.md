@@ -279,7 +279,7 @@ Petición:
 |---|---|
 | `question` | De 1 a 1000 caracteres; se trata como texto no confiable |
 | `context` | De 1 a 16 evidencias; `evidence_id` admite letras, dígitos y `_ . : -` |
-| `source` | `unknown` (por defecto), `demo`, `invented` o `challenge`. Solo `demo` e `invented` pueden llegar al modelo real |
+| `source` | `unknown` (por defecto), `demo`, `invented` o `challenge`. Para `challenge`, Gemini requiere que el servicio habilite `LLM_ALLOW_CHALLENGE=1` y que toda la evidencia tenga ese origen |
 
 Respuesta `200` (esta salió del cliente sin conexión, que arma la respuesta a partir de la evidencia):
 
@@ -383,7 +383,7 @@ Gemma por la API de Gemini, define estas variables de entorno (solo los nombres;
 | `LLM_SYSTEM_MODE` | `inline` (por defecto) o `instruction` |
 
 Salvaguardas: solo la evidencia marcada `demo` o `invented` puede llegar al modelo real; lo `unknown`
-o `challenge` se responde sin llamada de red. La evidencia se anonimiza con alias antes de enviarla,
+se responde sin llamada de red. La evidencia `challenge` también se procesa localmente por defecto. El servidor puede habilitar Gemini para esa fuente con `LLM_ALLOW_CHALLENGE=1` y `LLM_ENABLED=1`. La evidencia se anonimiza con alias antes de enviarla,
 un límite de uso (HTTP 429) cae a la respuesta sin conexión y otros fallos del proveedor devuelven
 503. Con el nivel gratuito el proveedor puede usar los mensajes para mejorar sus productos, así que no
 envíes datos reales ni personales. La prueba contra la API real es opcional y se salta si no están
