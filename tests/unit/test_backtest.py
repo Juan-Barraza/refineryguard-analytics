@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from app.reference import RefResult
 from app.simulation.engine import Snapshot
 from experiments.backtest import BacktestCase, HistoricalState, backtest, class_metrics
-from experiments.report import REPORT_DIR, write_report
+from experiments.report import REPORT_DIR, forecast_errors_path, write_report
 
 
 def case(holdout):
@@ -44,6 +44,29 @@ def test_backtest_freezes_models_and_policy_before_holdout_and_reports_bad_resul
             assert {row["policy"] for row in csv.DictReader(report)} == {"reference", "p90", "optimized"}
         output = json.loads(json_path.read_text(encoding="utf-8"))
         markdown = markdown_path.read_text(encoding="utf-8")
+        error_csv_path = forecast_errors_path(Path(scratch))
+        assert error_csv_path == csv_path.with_name("forecast_errors.csv")
+        with error_csv_path.open(newline="", encoding="utf-8") as report:
+            reader = csv.DictReader(report)
+            assert reader.fieldnames == ["code", "class", "method", "mae", "bias", "annual_absolute_error"]
+            rows = list(reader)
+        assert len(rows) == len(stress.errors)
+        assert {row["method"] for row in rows} == set(stress.errors)
+        for row in rows:
+            assert row["code"] == stress.code and row["class"] == stress.material_class
+            errors = stress.errors[row["method"]]
+            assert float(row["mae"]) == errors.mae
+            assert float(row["bias"]) == errors.bias
+            assert float(row["annual_absolute_error"]) == errors.annual_absolute_error
     assert output["materials"][0]["seed"] == 9
     assert output["classes"]["B"]["n"] == 1
     assert "assumption" in markdown.lower() and "OPTIMIZED_TEST_SERVICE_BELOW_TARGET" in markdown
+
+    heading = "## Forecast error by class and method"
+    assert heading in markdown
+    error_table = markdown.split(heading, 1)[1]
+    assert "| Class | Method | n | MAE | Bias | Annual absolute error |" in error_table
+    assert "| B | baseline | 1 | 19.750 | -19.750 | 237.000 |" in error_table
+    method_rows = [line for line in error_table.splitlines() if line.startswith("| B | ")]
+    assert len(method_rows) == len(stress.errors)
+    assert {line.split(" | ")[1] for line in method_rows} == set(stress.errors)

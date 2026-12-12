@@ -14,9 +14,15 @@ from experiments.backtest import BacktestResult, class_metrics
 REPORT_DIR = Path(__file__).resolve().parent / "reports"
 
 
+def forecast_errors_path(directory: Path = REPORT_DIR) -> Path:
+    """Return the path to the per-material forecast error CSV."""
+    return directory / "forecast_errors.csv"
+
+
 def write_report(
     results: Sequence[BacktestResult], directory: Path = REPORT_DIR,
 ) -> tuple[Path, Path, Path]:
+    """Write the reports and return the three backtest paths. See also forecast_errors_path."""
     directory.mkdir(parents=True, exist_ok=True)
     csv_path, json_path, markdown_path = (directory / f"backtest.{suffix}" for suffix in ("csv", "json", "md"))
     classes = class_metrics(results)
@@ -52,6 +58,19 @@ def write_report(
                             row.update({f"{metric}_{key}": bound for key, bound in asdict(value).items()})
                     writer.writerow(row)
 
+    error_columns = ["code", "class", "method", "mae", "bias", "annual_absolute_error"]
+    with forecast_errors_path(directory).open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=error_columns)
+        writer.writeheader()
+        for result in results:
+            for method, errors in result.errors.items():
+                writer.writerow({
+                    "code": result.code,
+                    "class": result.material_class,
+                    "method": method,
+                    **asdict(errors),
+                })
+
     summary = [
         "# Fixed-horizon demand and inventory backtest", "",
         "Costs and service targets are experimental assumptions. Lead uses 30-day buckets.",
@@ -75,5 +94,17 @@ def write_report(
                     "| --- | ---: | ---: |"])
     for cl, metrics in classes.items():
         summary.append(f"| {cl} | {metrics['n']} | {metrics['methods']['baseline']['mae']:.3f} |")
+
+    summary.extend([
+        "", "## Forecast error by class and method", "",
+        "| Class | Method | n | MAE | Bias | Annual absolute error |",
+        "| --- | --- | ---: | ---: | ---: | ---: |",
+    ])
+    for cl, metrics in classes.items():
+        for method, errors in metrics["methods"].items():
+            summary.append(
+                f"| {cl} | {method} | {errors['n']} | {errors['mae']:.3f} | "
+                f"{errors['bias']:.3f} | {errors['annual_absolute_error']:.3f} |"
+            )
     markdown_path.write_text("\n".join(summary) + "\n", encoding="utf-8")
     return csv_path, json_path, markdown_path
