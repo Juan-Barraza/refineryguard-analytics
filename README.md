@@ -9,8 +9,8 @@ No lee ninguna base de datos ni modifica nada. El Core autentica a los usuarios,
 llama a este servicio y guarda los resultados.
 
 > **Estado:** prototipo de hackathon. El código de analítica y asistente está completo y probado con
-> datos inventados. Lo pendiente (integración con el Core, comprobaciones con datos reales, CI) está en
-> [`backlog.md`](backlog.md). Los costos, las metas de servicio y los días de aprobación y recepción
+> datos inventados. La integración con el worker del Core y las verificaciones de entrega pendientes
+> están en [`backlog.md`](backlog.md). Los costos, las metas de servicio y los días de aprobación y recepción
 > son **supuestos** configurables, no valores medidos. Toda propuesta que cambie la política de
 > referencia de un material A o B queda marcada con `requires_technical` para revisión técnica.
 
@@ -298,6 +298,31 @@ rechazan el contenido; y `503` con `{ "detail": "Explanation service unavailable
 proveedor del modelo de lenguaje, caso en el que quien llama debe mostrar su propia explicación
 determinista.
 
+## Contrato con el Core
+
+El [OpenAPI de Analytics](contracts/analytics.openapi.yaml) describe el esquema de la API privada.
+La [solicitud](fixtures/request-analysis.json) y la [respuesta](fixtures/response-analysis.json)
+ejemplifican el intercambio de un snapshot con datos inventados. La propuesta de integración y las
+decisiones abiertas para Dev 1 están en [el contrato con el Core](docs/core-contract.md).
+
+Desde la raíz de Analytics, con PyYAML disponible, regenera los archivos y comprueba que el OpenAPI
+coincida con el esquema de la aplicación.
+
+```bash
+python scripts/export_openapi.py
+python scripts/generate_fixtures.py
+python scripts/export_openapi.py --check
+```
+
+Para probar la traducción contra los archivos de contrato de un checkout local del Core, define
+`CORE_CONTRACTS_DIR` con la ruta a `contracts/v1`. Si los repositorios están en carpetas contiguas,
+ejecuta estos comandos desde Analytics en PowerShell.
+
+```powershell
+$env:CORE_CONTRACTS_DIR = '../refineryguard-core/contracts/v1'
+python -m pytest -q -p no:cacheprovider tests/contract/test_core_translation.py
+```
+
 ## Cómo ejecutarlo y probarlo
 
 Desde la carpeta del repositorio:
@@ -316,8 +341,9 @@ máquina debe llamar al servicio: deja el puerto expuesto en tu red.
 | Comando | Qué hace |
 |---|---|
 | `pip install -r requirements.lock` | Instala las versiones exactas de las librerías. |
-| `python -m pytest -q` | Corre las 63 pruebas (unitarias, de contrato e integración). |
+| `python -m pytest -q` | Ejecuta las pruebas unitarias, de contrato e integración. Omite las suites opcionales del Core y del libro real si no se configuran. |
 | `python -m pytest tests/unit -q` | Solo las unitarias, que son las más rápidas. |
+| `python -m pytest tests/contract -q` | Comprueba el OpenAPI, los ejemplos y el comportamiento de la API. Incluye la traducción opcional si se configura `CORE_CONTRACTS_DIR`. |
 | `uvicorn app.main:app --port 8001` | Levanta el servicio. Los endpoints `POST` exigen `ANALYTICS_TOKEN`. |
 
 Prueba rápida con el servicio levantado:
@@ -334,15 +360,14 @@ Sin el encabezado `Authorization` el `POST` responde `401`.
 
 Notas:
 
-- `pip install -e ".[dev]"` aún falla: `hatchling` no encuentra el paquete (backlog, ítem 8).
 - `make contract-test` y `make smoke` del playbook no existen aquí: pertenecen al Core.
 - Las pruebas contra el libro real del reto (A01 y A03) son opcionales: `RETO_XLSX=<ruta> python -m pytest -q tests/opt_in`.
   Necesitan `openpyxl`, que no está en `requirements.lock`, y, para A03, un archivo local
   `tests/opt_in/expected_benchmark.local.json` que git ignora. El libro y esas cifras nunca se suben.
 - El backtest con el libro real se corre en local con `python -m experiments.real_workbook <ruta del libro>`
   (necesita `openpyxl`). Escribe CSV, JSON y Markdown en `experiments/reports/`, que git ignora: esas cifras no se publican.
-- La prueba con el modelo real es opcional y se activa solo con sus variables de entorno
-  (`tests/integration/live_gemini.py`).
+- La prueba con el modelo real es opcional. Requiere las variables de entorno del proveedor y se
+  ejecuta de forma explícita con `python -m pytest -q tests/integration/live_gemini.py`.
 
 ## Modelo de lenguaje (opcional)
 
@@ -369,16 +394,17 @@ definidas las variables.
 `experiments/backtest.py` ejecuta un backtest de horizonte fijo: entrena una vez hasta el corte,
 pronostica los meses de prueba y compara políticas congeladas bajo los mismos escenarios, por material
 y por clase (error, sesgo, servicio simulado, costo y sensibilidad). `experiments/report.py` escribe
-CSV, JSON y Markdown en `experiments/reports/`, que git ignora. No subas reportes construidos con
-datos privados.
+CSV, JSON y Markdown en `experiments/reports/`, que git ignora. El error absoluto acumulado anual
+se incluye en `forecast_errors.csv` por material y método, y en el resumen Markdown por clase y
+método. No subas reportes construidos con datos privados.
 
 ## Estructura
 
 ```
 app/         main.py, reference.py, api/, schemas/, forecasting/, simulation/,
              supply_risk/, optimization/, assistant/
-experiments/ backtest.py, report.py
-tests/       unit/, contract/, integration/
+experiments/ backtest.py, real_workbook.py, report.py
+tests/       unit/, contract/, integration/, opt_in/
 ```
 
 ## Pendientes
@@ -388,13 +414,13 @@ playbook, está en [`backlog.md`](backlog.md).
 
 ## Límites conocidos
 
-- No se dispuso del fixture real del Core, así que las pruebas de contrato usan datos locales; falta
-  comprobar la compatibilidad con el Core real (pendiente 1).
-- Las pruebas usan solo datos inventados. Los datos privados del reto nunca forman parte de este
-  repositorio, así que cualquier comprobación con ellos es local y opcional (pendientes 2 a 4).
-- La imagen de Docker y un flujo de CI aún no se han construido ni ejecutado (pendientes 6 y 7).
-- `pip install -e .` falla porque el sistema de construcción no encuentra un paquete con el nombre del
-  proyecto. Instala desde `requirements.lock`; las pruebas usan `pythonpath = ["."]`.
+- La traducción se comprueba con los archivos de contrato del Core. Queda pendiente una prueba con
+  el worker del Core en ejecución (ítem 1).
+- Las comprobaciones con datos privados del reto se ejecutan de forma local y opcional (ítems 2 a 4).
+- Quedan pendientes la publicación y ejecución del flujo de CI y la construcción y prueba de la
+  imagen de Docker (ítems 6 y 7).
+- El empaquetado configura `app` como paquete del wheel. Queda pendiente verificar
+  `pip install -e ".[dev]"` (ítem 8).
 - Los plazos pasan a meses con `ceil(días / 30)` y un mínimo de 1, una simplificación deliberada.
 - Los valores esperados son fraccionarios y las cantidades físicas son enteras; los reportes las
   mantienen separadas.
