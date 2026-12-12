@@ -35,6 +35,7 @@ def test_generate_content_only_sends_aliased_structured_demo_data(mode, monkeypa
         assert request.headers["x-goog-api-key"] == "mock-key"
         body = json.loads(request.content)
         assert body["generationConfig"]["maxOutputTokens"] <= 512
+        assert body["generationConfig"]["responseMimeType"] == "application/json"
         text = body["contents"][0]["parts"][0]["text"]
         assert body["contents"][0]["role"] == "user"
         assert "private" not in text and "555" not in text and "@" not in text

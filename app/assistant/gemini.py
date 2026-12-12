@@ -55,7 +55,11 @@ class HttpLLM:
             user_text = f"{SYSTEM_PROMPT}\n\n{user_text}"
         payload = {
             "contents": [{"role": "user", "parts": [{"text": user_text}]}],
-            "generationConfig": {"maxOutputTokens": MAX_OUTPUT_TOKENS, "temperature": 0},
+            "generationConfig": {
+                "maxOutputTokens": MAX_OUTPUT_TOKENS,
+                "temperature": 0,
+                "responseMimeType": "application/json",
+            },
         }
         if self._mode == "instruction":
             payload["systemInstruction"] = {"parts": [{"text": SYSTEM_PROMPT}]}
