@@ -1,0 +1,13 @@
+.git
+.venv
+**/__pycache__
+**/.pytest_cache
+experiments/reports
+tests
+tests/opt_in/*.local.json
+**/*.bak_*
+README.bak_*
+**/.env
+**/.env.*
+**/*.xlsx
+docs
