@@ -47,8 +47,8 @@ repositorio público, así que cualquier comprobación con él es local y opcion
 
 6. **CI:** `pytest -q`, lint y verificación de tipos, pruebas de contrato, construcción de Docker y prueba de humo.
 7. **Docker:** construir y ejecutar la imagen del esqueleto; nunca se ha construido. Ejecutarla con un `ANALYTICS_TOKEN` real.
-8. **Empaquetado:** `pip install -e ".[dev]"` falla porque el sistema de construcción no encuentra un paquete. Se arregla con `[tool.hatch.build.targets.wheel] packages = ["app"]` en `pyproject.toml`.
-9. **Archivo de bloqueo:** `requirements.lock` solo fija dependencias directas; generar uno completo con las transitivas antes de desplegar.
+8. **Empaquetado:** `pip install -e ".[dev]"` falla porque el sistema de construcción no encuentra un paquete. Se arregla con `[tool.hatch.build.targets.wheel] packages = ["app"]` en `pyproject.toml`. (Aplicado; falta verificar con `pip install -e ".[dev]"`, que descarga `hatchling` y requiere autorización para instalar.)
+9. **Archivo de bloqueo:** `requirements.lock` ya fija también las dependencias transitivas, tomadas del entorno que pasa las pruebas (Python 3.12, Windows). Pendiente: regenerarlo en Linux o en la imagen de Docker, porque `uvicorn[standard]` trae extras propios de esa plataforma (por ejemplo `uvloop`) que aquí no quedan fijados.
 10. **Disponibilidad:** `/readyz` siempre devuelve `ready`; hacer que refleje dependencias reales si se agregan.
 11. **Métrica a mostrar:** el error absoluto acumulado anual ya se calcula y está en el JSON del reporte, pero falta mostrarlo en el resumen Markdown y en el CSV.
 

@@ -1,9 +1,36 @@
-# Direct dependency lock (exact versions); generate a full transitive lock with uv before deployment.
+# Full lock (direct and transitive dependencies, exact versions).
+# Generated with pip freeze from the environment that passes the test suite
+# (Python 3.12.10 on Windows). Windows-only packages carry a marker.
+# Linux-only extras of uvicorn[standard] (for example uvloop) are not pinned here:
+# regenerate on the target platform (uv pip compile or pip-tools) before a Linux or Docker deployment.
+annotated-types==0.8.0
+anyio==4.16.0
+certifi==2026.11.20
+click==8.5.1
+colorama==0.4.6 ; sys_platform == "win32"
 fastapi==0.115.12
-uvicorn[standard]==0.34.2
-pydantic==2.11.4
-numpy==2.2.5
-scipy==1.15.3
-pandas==2.2.3
-pytest==8.3.5
+h11==0.16.0
+httpcore==1.0.9
+httptools==0.9.0
 httpx==0.28.1
+idna==3.22
+iniconfig==2.3.1
+numpy==2.2.5
+packaging==26.4
+pandas==2.2.3
+pluggy==1.7.0
+pydantic==2.11.4
+pydantic_core==2.33.2
+pytest==8.3.5
+python-dateutil==4.0.0
+python-dotenv==1.2.4
+pytz==2026.6
+PyYAML==6.0.4
+scipy==1.15.3
+starlette==0.46.2
+typing-inspection==0.4.5
+typing_extensions==4.16.0
+tzdata==2026.6
+uvicorn==0.34.2
+watchfiles==1.3.0
+websockets==17.4
