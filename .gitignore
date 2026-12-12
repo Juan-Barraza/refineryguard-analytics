@@ -34,3 +34,6 @@ Thumbs.db
 
 # Generated experiment reports (may derive from private data)
 /experiments/reports/
+
+# Local, private expectations for the opt-in real-workbook checks
+tests/opt_in/*.local.json

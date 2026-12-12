@@ -336,6 +336,9 @@ Notas:
 
 - `pip install -e ".[dev]"` aún falla: `hatchling` no encuentra el paquete (backlog, ítem 8).
 - `make contract-test` y `make smoke` del playbook no existen aquí: pertenecen al Core.
+- Las pruebas contra el libro real del reto (A01 y A03) son opcionales: `RETO_XLSX=<ruta> python -m pytest -q tests/opt_in`.
+  Necesitan `openpyxl`, que no está en `requirements.lock`, y, para A03, un archivo local
+  `tests/opt_in/expected_benchmark.local.json` que git ignora. El libro y esas cifras nunca se suben.
 - La prueba con el modelo real es opcional y se activa solo con sus variables de entorno
   (`tests/integration/live_gemini.py`).
 
