@@ -12,11 +12,11 @@ El Core, la base de datos, el frontend y el despliegue se siguen en otros docume
 |---|---|---|---|
 | Política de referencia | A01, A02 | Hecho | Sí: prueba opcional `tests/opt_in` contra la hoja de parámetros (A01) |
 | Pronóstico y selección | A03 a A06 | Hecho | A03 sí: prueba opcional del benchmark de MAE; A04 a A06 no |
-| Simulación y optimización | A07 a A09 | Hecho | No |
+| Simulación y optimización | A07 a A09 | Hecho | Sí: backtest de los 60 materiales en local (`experiments/real_workbook.py`); el reporte no se publica |
 | Riesgo de proveedor y planes D/E | R01 a R03 | Hecho | No |
 | Asistente | L01 | Hecho | No se ha probado el modelo real |
 | Integración con el Core | INT-03 | Solo pruebas de contrato con fixtures locales | No |
-| Reporte de QA | 2+3 / QA | Existe el generador del reporte | No se ha producido |
+| Reporte de QA | 2+3 / QA | Existe el generador del reporte | Producido en local (CSV, JSON y Markdown en `experiments/reports/`, ignorado por git) |
 | CI, lint, tipos y Docker | Lista de CI del playbook | No hecho | n/a |
 
 "Verificado con datos reales" se refiere al libro privado del reto. Debe quedar fuera de este
@@ -34,7 +34,7 @@ repositorio público, así que cualquier comprobación con él es local y opcion
    - Comprobar el MAE por clase del promedio de 12 meses y de SES (alfa 0,1) con tolerancia de 1e-6, más los dos casos de material del playbook.
    - Usar la columna de demanda solicitada para pronosticar, no la de consumo entregado.
 3. **A01 con el libro real como prueba opcional permanente.** (Hecho: la misma prueba compara los materiales A, B y C con la hoja de parámetros: RCA con tolerancia 1e-8 y PP, SM y cantidad exactos; D y E devuelven política nula.)
-4. **A08 y QA: ejecutar el backtest y escribir el reporte con datos reales.**
+4. **A08 y QA: ejecutar el backtest y escribir el reporte con datos reales.** (Hecho en local con `python -m experiments.real_workbook <libro>`; falta revisar los resultados con el equipo.)
    - Entrenar una vez hasta el corte de desarrollo, pronosticar los 12 meses de prueba y comparar las políticas de referencia, P90 y optimizada bajo los mismos escenarios.
    - Reportar por clase y por material: referencia y candidatas, supuestos, versiones, semillas, límites y **resultados desfavorables**.
    - Mantener `experiments/reports/` fuera de git (ya está ignorado) y no publicar cifras derivadas de los datos del reto.
@@ -50,7 +50,7 @@ repositorio público, así que cualquier comprobación con él es local y opcion
 8. **Empaquetado:** `pip install -e ".[dev]"` falla porque el sistema de construcción no encuentra un paquete. Se arregla con `[tool.hatch.build.targets.wheel] packages = ["app"]` en `pyproject.toml`.
 9. **Archivo de bloqueo:** `requirements.lock` solo fija dependencias directas; generar uno completo con las transitivas antes de desplegar.
 10. **Disponibilidad:** `/readyz` siempre devuelve `ready`; hacer que refleje dependencias reales si se agregan.
-11. **Métrica faltante:** el playbook lista el error absoluto acumulado anual junto al MAE, el sesgo y el servicio simulado; hoy solo se reportan MAE, sesgo y servicio.
+11. **Métrica a mostrar:** el error absoluto acumulado anual ya se calcula y está en el JSON del reporte, pero falta mostrarlo en el resumen Markdown y en el CSV.
 
 ## P2: decisiones por confirmar con el equipo
 
